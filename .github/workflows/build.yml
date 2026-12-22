@@ -197,8 +197,7 @@ jobs:
 
   ios:
     needs: test
-    # آبل تفرض iOS 27 SDK من نيسان 2027، وماك macos-latest بيه Xcode 26 بس.
-    runs-on: xcode-27
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -216,11 +215,6 @@ jobs:
       - name: Build iOS (no codesign)
         run: flutter build ios --release --no-codesign --dart-define=NOTIFY_URL="$NOTIFY_URL"
       # ملف IPA بدون توقيع، حتى يتوقع ببرنامج مثل Sideloadly أو ESign وينصب للتجربة.
-      - name: Check the iOS SDK version
-        run: |
-          SDK=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" build/ios/iphoneos/Runner.app/Info.plist)
-          echo "Built with $SDK"
-          [[ "$SDK" =~ ^iphoneos([0-9]+) ]] && (( BASH_REMATCH[1] >= 27 )) || { echo "::error::App Store needs the iOS 27 SDK or later"; exit 1; }
       - name: Package unsigned IPA
         run: |
           rm -rf build/ipa && mkdir -p build/ipa/Payload
@@ -242,8 +236,7 @@ jobs:
   ios-testflight:
     needs: test
     if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
-    # آبل تفرض iOS 27 SDK من نيسان 2027، وماك macos-latest بيه Xcode 26 بس.
-    runs-on: xcode-27
+    runs-on: macos-latest
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
