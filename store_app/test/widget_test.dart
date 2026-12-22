@@ -708,7 +708,7 @@ void main() {
   testWidgets('admin copies the details of a similar product into a new one', (tester) async {
     usePhoneSize(tester);
     const red = Product(
-      id: 'p1',
+      id: 'round',
       name: 'ساعة خشب دائرية',
       description: 'خشب زان طبيعي',
       price: 30000,
@@ -719,7 +719,7 @@ void main() {
         ProductOption(name: 'اللون', choices: ['بني', 'أسود'], extras: {'أسود': 2000}),
       ],
     );
-    const other = Product(id: 'p2', name: 'ساعة خشب مربعة', description: 'خشب جوز', price: 45000, categoryId: 'gifts');
+    const other = Product(id: 'square', name: 'ساعة خشب مربعة', description: 'خشب جوز', price: 45000, categoryId: 'gifts');
     final repo = InMemoryStoreRepository(categories: sampleCategories, products: [red, other]);
     final auth = FakeAuthService(adminEmails: {'owner@example.com'});
     await tester.pumpWidget(app(repo, auth: auth));
@@ -774,7 +774,7 @@ void main() {
     expect(saved.categoryId, 'gifts');
     expect(saved.imageUrl, isEmpty);
     expect(saved.options.single.toMap(), red.options.single.toMap());
-    expect(products.firstWhere((p) => p.id == 'p1').toMap(), red.toMap());
+    expect(products.firstWhere((p) => p.id == 'round').toMap(), red.toMap());
   });
 
   testWidgets('admin uploads a product photo from the phone', (tester) async {
