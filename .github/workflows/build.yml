@@ -197,7 +197,8 @@ jobs:
 
   ios:
     needs: test
-    runs-on: macos-latest
+    # آبل تفرض iOS 27 SDK من نيسان 2027، وماك macos-latest بيه Xcode 26 بس.
+    runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
       - uses: subosito/flutter-action@v2
@@ -215,6 +216,11 @@ jobs:
       - name: Build iOS (no codesign)
         run: flutter build ios --release --no-codesign --dart-define=NOTIFY_URL="$NOTIFY_URL"
       # ملف IPA بدون توقيع، حتى يتوقع ببرنامج مثل Sideloadly أو ESign وينصب للتجربة.
+      - name: Check the iOS SDK version
+        run: |
+          SDK=$(/usr/libexec/PlistBuddy -c "Print :DTSDKName" build/ios/iphoneos/Runner.app/Info.plist)
+          echo "Built with $SDK"
+          [[ "$SDK" =~ ^iphoneos([0-9]+) ]] && (( BASH_REMATCH[1] >= 27 )) || { echo "::error::App Store needs the iOS 27 SDK or later"; exit 1; }
       - name: Package unsigned IPA
         run: |
           rm -rf build/ipa && mkdir -p build/ipa/Payload
@@ -230,13 +236,43 @@ jobs:
           name: lacasa-store-ios-unsigned
           path: store_app/build/ipa/lacasa-store-unsigned.ipa
 
+  # TEMP-SMOKE
+  ios-smoke:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.8'
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ios --simulator --debug
+      - name: Launch on the simulator
+        run: |
+          xcrun simctl list runtimes
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print([x['udid'] for k in sorted(d) if 'iOS-27' in k for x in d[k] if 'iPhone' in x['name']][-1])")
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID"
+          APP=build/ios/iphonesimulator/Runner.app
+          ID=$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" $APP/Info.plist)
+          xcrun simctl install "$UDID" $APP
+          PID=$(xcrun simctl launch "$UDID" "$ID" | awk '{print $NF}'); echo "pid $PID"
+          sleep 60
+          xcrun simctl io "$UDID" screenshot shot.png
+          sips -Z 700 -s format jpeg shot.png --out shot.jpg
+          echo SHOT_BEGIN; base64 -i shot.jpg | fold -w 1000; echo SHOT_END
+          kill -0 "$PID" && echo "STILL RUNNING" || { echo "::error::app died"; ls ~/Library/Logs/DiagnosticReports; exit 1; }
+  # TEMP-SMOKE-END
+
   # يوقّع نسخة الآيفون بحساب Apple Developer ويرفعها لـ TestFlight.
   # يشتغل من master، أو يدوياً من زر Run workflow، إذا أسرار آبل موجودة.
   # Xcode يسوي الشهادة والـ provisioning profile بنفسه عن طريق مفتاح App Store Connect API.
   ios-testflight:
     needs: test
     if: github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    # آبل تفرض iOS 27 SDK من نيسان 2027، وماك macos-latest بيه Xcode 26 بس.
+    runs-on: xcode-27
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
