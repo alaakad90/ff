@@ -17,6 +17,12 @@ export function formatBaghdadTime(date) {
     + `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
 }
 
+/** "الخميس 24/12"، أو اسم اليوم بس للطلبات القديمة. */
+export function deliveryLabel(order) {
+  const [, month, day] = String(order.deliveryDate || '').split('-');
+  return month && day ? `${order.deliveryDay} ${Number(day)}/${Number(month)}` : order.deliveryDay || '';
+}
+
 export function buildMessage(orderId, order) {
   const customer = order.customer || {};
   const items = order.items || [];
@@ -26,7 +32,7 @@ export function buildMessage(orderId, order) {
   ];
   if (order.createdAt instanceof Date) lines.push(`🕒 وقت الطلب: ${formatBaghdadTime(order.createdAt)}`);
   lines.push('');
-  if (order.deliveryDay) lines.push(`📅 يوم التسليم: ${order.deliveryDay}`);
+  if (order.deliveryDay) lines.push(`📅 يوم التسليم: ${deliveryLabel(order)}`);
   lines.push(`🚚 طريقة الاستلام: ${PICKUP_LABELS[order.pickupMethod] || PICKUP_LABELS.delivery}`);
   if (order.deliveryZone?.name) lines.push(`🗺️ المحافظة: ${order.deliveryZone.name}`);
   if (order.deliveryZoneMissing) lines.push('⚠️ نسخة قديمة من التطبيق: المحافظة ما محددة وأجور التوصيل ما انحسبت');
@@ -35,6 +41,13 @@ export function buildMessage(orderId, order) {
   lines.push(`📞 الهاتف: ${customer.phone || ''}`);
   if (customer.address) lines.push(`📍 العنوان: ${customer.address}`);
   if (customer.notes) lines.push(`📝 ملاحظات: ${customer.notes}`);
+  if (order.gift) {
+    lines.push('');
+    lines.push(`🎁 هدية${order.gift.wrap ? ' ويا تغليف' : ''}`);
+    if (order.gift.recipientName) lines.push(`👤 المستلم: ${order.gift.recipientName}`);
+    if (order.gift.recipientPhone) lines.push(`📞 هاتف المستلم: ${order.gift.recipientPhone}`);
+    if (order.gift.message) lines.push(`💌 رسالة الكارت: ${order.gift.message}`);
+  }
   lines.push('');
   lines.push('📦 المنتجات:');
   for (const item of items) {
@@ -51,7 +64,7 @@ export function buildMessage(orderId, order) {
   }
   lines.push('');
   const hasDelivery = order.deliveryZone || Number(order.deliveryFee) > 0;
-  if (Number(order.discount) > 0 || hasDelivery) {
+  if (Number(order.discount) > 0 || hasDelivery || Number(order.giftFee) > 0) {
     lines.push(`🧾 المنتجات: ${formatPrice(Number(order.subtotal) || 0)}`);
     if (order.coupon?.code) {
       lines.push(order.coupon.freeDelivery
@@ -62,6 +75,7 @@ export function buildMessage(orderId, order) {
       lines.push(`⭐ ${order.pointsUsed} نقطة: -${formatPrice(Number(order.pointsDiscount) || 0)}`);
     }
     if (hasDelivery) lines.push(`🚚 التوصيل: ${Number(order.deliveryFee) > 0 ? formatPrice(Number(order.deliveryFee)) : 'مجاني'}`);
+    if (Number(order.giftFee) > 0) lines.push(`🎁 التغليف: ${formatPrice(Number(order.giftFee))}`);
   }
   lines.push(`💰 المجموع: ${formatPrice(Number(order.total) || 0)}`);
   lines.push('💵 الدفع: عند الاستلام');

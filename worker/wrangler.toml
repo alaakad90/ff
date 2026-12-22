@@ -19,3 +19,7 @@ routes = [
 directory = "./public"
 not_found_handling = "single-page-application"
 run_worker_first = ["/notify-order", "/notify-status", "/privacy", "/support", "/api/*"]
+
+# تذكير المناسبات: كل ساعة من 10 صباحاً لـ 8 مساءً بتوقيت بغداد (الوقت هنا UTC).
+[triggers]
+crons = ["0 7-17 * * *"]

@@ -125,6 +125,33 @@ export function pointsFor(loyalty, paid) {
   return Math.floor((Math.max(0, paid) * loyalty.pointsPer1000) / 1000);
 }
 
+/** حقول الكتابة على المنتج (nameDesign): النص والخط ينرسلون ويا الاختيارات بهالأسماء. */
+export const NAME_TEXT = 'الاسم على المنتج';
+export const NAME_FONT = 'خط الاسم';
+
+/** null: الاختيار مو من حقول الكتابة. وإلا: هل هو صحيح حسب إعدادات المنتج. */
+function validNameChoice(product, name, value) {
+  if (name !== NAME_TEXT && name !== NAME_FONT) return null;
+  const design = product?.nameDesign;
+  if (!design || typeof design !== 'object') return false;
+  if (name === NAME_FONT) return Array.isArray(design.fonts) && design.fonts.includes(value);
+  return value.length <= Math.min(60, Math.max(1, Math.trunc(Number(design.maxLength)) || 20));
+}
+
+/** الكمية المتوفرة، أو null إذا صاحب المتجر ما محدد كمية (بلا حد). */
+export function trackedStock(product) {
+  return Number.isInteger(product?.stock) ? Math.max(0, product.stock) : null;
+}
+
+/** إعدادات الهدايا (settings/gift). التغليف يبين بس إذا صاحب المتجر فعّله وحدد سعره. */
+export function giftSettings(raw = {}) {
+  return {
+    enabled: raw?.enabled !== false,
+    wrapEnabled: raw?.wrapEnabled === true,
+    wrapPrice: clampInt(raw?.wrapPrice ?? 0, [0, 1000000], 0),
+  };
+}
+
 /**
  * كل اختيار لازم يكون حقل موجود بالمنتج وقيمة من اختياراته، والحقول الإجبارية مختارة.
  * الطلبات القديمة (بلا أي اختيارات) تنقبل حتى لو المنتج بيه حقول: صاحب المتجر يسأل الزبون.
@@ -132,6 +159,9 @@ export function pointsFor(loyalty, paid) {
 export function validOptions(product, chosen) {
   const fields = Array.isArray(product?.options) ? product.options : [];
   for (const { name, value } of chosen) {
+    const nameChoice = validNameChoice(product, name, value);
+    if (nameChoice === false) return false;
+    if (nameChoice) continue;
     const field = fields.find((f) => f?.name === name);
     if (!field || !Array.isArray(field.choices) || !field.choices.includes(value)) return false;
   }
@@ -165,8 +195,9 @@ function pricedOptions(product, chosen) {
  */
 export function computeQuote({
   lines, products, loyalty, coupon = null, couponCode = '', couponUses = 0, isFirstOrder = true,
-  uid = '', balance = 0, requestedPoints = 0, now, deliveryFee = 0,
+  uid = '', balance = 0, requestedPoints = 0, now, deliveryFee = 0, giftFee = 0,
 }) {
+  const taken = new Map(); // كمية كل منتج بكل سطور السلة (للمخزون)
   const items = [];
   const unavailable = [];
   for (const line of lines) {
@@ -181,6 +212,15 @@ export function computeQuote({
       unavailable.push({ productId: line.productId, name: String(product.name || ''), reason: 'options' });
       continue;
     }
+    const stock = trackedStock(product);
+    const wanted = (taken.get(line.productId) || 0) + line.quantity;
+    if (stock !== null && wanted > stock) {
+      unavailable.push({
+        productId: line.productId, name: String(product.name || ''), reason: 'stock', left: stock - (taken.get(line.productId) || 0),
+      });
+      continue;
+    }
+    taken.set(line.productId, wanted);
     const options = pricedOptions(product, line.options || []);
     items.push({
       productId: line.productId,
@@ -225,7 +265,9 @@ export function computeQuote({
     deliveryFee: fee,
     deliveryCharged,
     productsTotal,
-    total: productsTotal + deliveryCharged,
+    giftFee,
+    // تغليف الهدية مثل التوصيل: ما يشمله الخصم ولا النقاط.
+    total: productsTotal + deliveryCharged + giftFee,
     maxPoints,
     // النقاط على اللي ندفع للمنتجات، مو على التوصيل.
     pointsToEarn: uid ? pointsFor(loyalty, productsTotal) : 0,
