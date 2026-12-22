@@ -12,6 +12,7 @@ import '../../services/store_repository.dart';
 import '../../widgets/media_url_field.dart';
 import '../../widgets/price_tag.dart';
 import '../../widgets/product_image.dart';
+import '../product_screen.dart';
 import 'content_editors.dart' show validateHttpsUrl;
 import 'product_options_editor.dart';
 
@@ -141,14 +142,32 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     }
   }
 
-  void _save() {
+  /// يتأكد من الحقول قبل الحفظ أو المعاينة.
+  bool _validate() {
     // اختيار مكتوب وما انضغط عليه "+": نضيفه بدال ما يضيع.
     for (final o in _options) {
       o.addPending();
     }
     setState(() {});
-    if (!_formKey.currentState!.validate()) return;
-    _run(() => context.read<StoreRepository>().saveProduct(_draft), 'ما كدرنا نحفظ المنتج');
+    return _formKey.currentState!.validate();
+  }
+
+  void _save() {
+    if (_validate()) _saveProduct(_draft);
+  }
+
+  void _saveProduct(Product product) =>
+      _run(() => context.read<StoreRepository>().saveProduct(product), 'ما كدرنا نحفظ المنتج');
+
+  /// يفتح صفحة المنتج مثل ما يشوفها الزبون، باللي مكتوب هسه وقبل ما ينحفظ شي.
+  Future<void> _preview() async {
+    if (!_validate()) return;
+    FocusScope.of(context).unfocus();
+    final product = _draft;
+    final publish = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(builder: (_) => ProductScreen(product: product, preview: true)),
+    );
+    if (publish == true && mounted) _saveProduct(product.copyWith(available: true));
   }
 
   Future<void> _delete() async {
@@ -190,9 +209,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       ),
       body: Form(
         key: _formKey,
-        child: ListView(
+        // مو ListView: الحقول اللي برا الشاشة لازم تبقى موجودة حتى ينفحصن كلهن.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             AspectRatio(
               aspectRatio: 1.6,
               child: ProductImage(
@@ -285,16 +305,29 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             ),
             const Divider(height: 32),
             ProductOptionsEditor(drafts: _options),
-          ],
+          ]),
         ),
       ),
       bottomNavigationBar: SafeArea(
         child: Padding(
           padding: const EdgeInsets.all(16),
-          child: FilledButton(
-            onPressed: _saving ? null : _save,
-            child: const Text('حفظ'),
-          ),
+          child: Row(children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                icon: const Icon(Icons.visibility_outlined),
+                label: const Text('معاينة'),
+                onPressed: _saving ? null : _preview,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              flex: 2,
+              child: FilledButton(
+                onPressed: _saving ? null : _save,
+                child: const Text('حفظ'),
+              ),
+            ),
+          ]),
         ),
       ),
     );

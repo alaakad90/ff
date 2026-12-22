@@ -15,7 +15,11 @@ import 'checkout_screen.dart';
 class ProductScreen extends StatefulWidget {
   final Product product;
 
-  const ProductScreen({super.key, required this.product});
+  /// معاينة المدير قبل النشر: نفس صفحة الزبون بالضبط، بس بلا طلب ولا سلة.
+  /// ترجع true إذا المدير ضغط "انشر".
+  final bool preview;
+
+  const ProductScreen({super.key, required this.product, this.preview = false});
 
   @override
   State<ProductScreen> createState() => _ProductScreenState();
@@ -51,6 +55,10 @@ class _ProductScreenState extends State<ProductScreen> {
     };
   }
 
+  void _previewOnly() => ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(const SnackBar(content: Text('هاي معاينة بس. الزر يشتغل عند الزبون بعد النشر')));
+
   @override
   Widget build(BuildContext context) {
     final product = widget.product;
@@ -58,9 +66,34 @@ class _ProductScreenState extends State<ProductScreen> {
     final whatsapp = context.watch<StoreInfo>().whatsapp;
 
     return Scaffold(
-      appBar: AppBar(actions: const [CartButton()]),
+      appBar: widget.preview
+          ? AppBar(
+              title: const Text('معاينة المنتج'),
+              actions: [
+                Padding(
+                  padding: const EdgeInsetsDirectional.only(end: 12),
+                  child: FilledButton.icon(
+                    // الثيم يخلي الزر بعرض الشاشة، وهذا ما يصير بالشريط العلوي.
+                    style: FilledButton.styleFrom(minimumSize: const Size(0, 40)),
+                    icon: const Icon(Icons.publish_outlined),
+                    label: const Text('انشر'),
+                    onPressed: () => Navigator.of(context).pop(true),
+                  ),
+                ),
+              ],
+            )
+          : AppBar(actions: const [CartButton()]),
       body: ListView(
         children: [
+          if (widget.preview)
+            Container(
+              color: theme.colorScheme.secondaryContainer,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              child: Text(
+                'هيج يشوفه الزبون، وبعده ما محفوظ. ارجع حتى تعدل، أو اضغط "انشر".',
+                style: TextStyle(color: theme.colorScheme.onSecondaryContainer),
+              ),
+            ),
           AspectRatio(
             aspectRatio: 1.4,
             child: ProductImage(product: product, iconSize: 120, hero: true),
@@ -137,14 +170,18 @@ class _ProductScreenState extends State<ProductScreen> {
                     prefixIcon: Icon(Icons.note_alt_outlined),
                   ),
                 ),
-                NoteAttachmentsField(
-                  imageUrl: _imageUrl,
-                  voiceUrl: _voiceUrl,
-                  onChanged: ({required imageUrl, required voiceUrl}) => setState(() {
-                    _imageUrl = imageUrl;
-                    _voiceUrl = voiceUrl;
-                  }),
-                  onBusy: (busy) => setState(() => _attaching = busy),
+                // بالمعاينة تبين بس ما تنضغط، حتى ما ينرفع ملف بلا طلب.
+                AbsorbPointer(
+                  absorbing: widget.preview,
+                  child: NoteAttachmentsField(
+                    imageUrl: _imageUrl,
+                    voiceUrl: _voiceUrl,
+                    onChanged: ({required imageUrl, required voiceUrl}) => setState(() {
+                      _imageUrl = imageUrl;
+                      _voiceUrl = voiceUrl;
+                    }),
+                    onBusy: (busy) => setState(() => _attaching = busy),
+                  ),
                 ),
                 if (whatsapp.isNotEmpty) ...[
                   const SizedBox(height: 8),
@@ -155,10 +192,12 @@ class _ProductScreenState extends State<ProductScreen> {
                     ),
                     icon: const Icon(Icons.chat_outlined),
                     label: const Text('اسأل الإدارة بالواتساب'),
-                    onPressed: () => openWhatsapp(
-                      whatsapp,
-                      message: 'مرحبا، عندي سؤال عن: ${product.name} (${formatPrice(product.price)})',
-                    ),
+                    onPressed: widget.preview
+                        ? _previewOnly
+                        : () => openWhatsapp(
+                              whatsapp,
+                              message: 'مرحبا، عندي سؤال عن: ${product.name} (${formatPrice(product.price)})',
+                            ),
                   ),
                 ],
               ],
@@ -181,6 +220,7 @@ class _ProductScreenState extends State<ProductScreen> {
                       : () {
                           final options = _chosenOptions();
                           if (options == null) return;
+                          if (widget.preview) return _previewOnly();
                           context.read<Cart>().add(product, _quantity, _note.text, _imageUrl, _voiceUrl, options);
                           Navigator.of(context).pop();
                           showAddedToCart(context, product);
@@ -199,6 +239,7 @@ class _ProductScreenState extends State<ProductScreen> {
                       : () {
                           final options = _chosenOptions();
                           if (options == null) return;
+                          if (widget.preview) return _previewOnly();
                           Navigator.of(context).push(MaterialPageRoute(
                             builder: (_) => CheckoutScreen(items: [
                               CartItem(product, _quantity,

@@ -705,6 +705,77 @@ void main() {
     expect(ids('كوب', 'gifts'), ['b', 'c2'], reason: 'no similar name: offer the category');
   });
 
+  testWidgets('admin previews a product as the customer sees it, then publishes', (tester) async {
+    usePhoneSize(tester);
+    const hidden = Product(
+      id: 'lamp',
+      name: 'لمبة قمر',
+      price: 20000,
+      categoryId: 'gifts',
+      available: false,
+      options: [
+        ProductOption(name: 'اللون', choices: ['أبيض', 'أصفر'], extras: {'أصفر': 1000}),
+      ],
+    );
+    final repo = InMemoryStoreRepository(categories: sampleCategories, products: [hidden]);
+    final auth = FakeAuthService(adminEmails: {'owner@example.com'});
+    await tester.pumpWidget(app(repo, auth: auth));
+    await tester.pumpAndSettle();
+    await tapTab(tester, 'الحساب');
+    await tester.enterText(find.byType(TextFormField).at(0), 'owner@example.com');
+    await tester.enterText(find.byType(TextFormField).at(1), 'secret');
+    await tester.tap(find.widgetWithText(FilledButton, 'دخول'));
+    await tester.pumpAndSettle();
+    await tapAdminTab(tester, 'المنتجات');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('لمبة قمر'));
+    await tester.pumpAndSettle();
+
+    // حقل ناقص: ماكو معاينة، حتى لو الحقل برا الشاشة.
+    final price = find.widgetWithText(TextFormField, 'السعر');
+    await tester.enterText(price, '');
+    await tester.ensureVisible(find.text('إضافة حقل'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('معاينة'));
+    await tester.pumpAndSettle();
+    expect(find.text('معاينة المنتج'), findsNothing);
+    expect(find.text('اكتب سعر صحيح'), findsOneWidget);
+
+    await tester.ensureVisible(price);
+    await tester.enterText(price, '22000');
+    await tester.tap(find.text('معاينة'));
+    await tester.pumpAndSettle();
+    expect(find.text('معاينة المنتج'), findsOneWidget);
+    expect(find.text('لمبة قمر'), findsOneWidget);
+
+    // الاختيارات تشتغل مثل عند الزبون، بس ماكو شي يدخل للسلة.
+    await tester.tap(find.textContaining('أضف للسلة'));
+    await tester.pumpAndSettle();
+    expect(find.text('اختار اللون'), findsOneWidget);
+    await tester.ensureVisible(find.text('أصفر (+1,000 د.ع)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('أصفر (+1,000 د.ع)'));
+    await tester.pumpAndSettle();
+    expect(find.text('أضف للسلة • 23,000 د.ع'), findsOneWidget);
+    await tester.tap(find.textContaining('أضف للسلة'));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.text('معاينة المنتج'));
+    expect(context.read<Cart>().count, 0);
+    expect((await repo.getProducts(['lamp'])).single.toMap(), hidden.toMap(), reason: 'preview saves nothing');
+
+    // الرجوع يحتفظ بالتعديلات، والنشر يحفظها ويظهر المنتج.
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(find.text('22000'), findsOneWidget);
+    await tester.tap(find.text('معاينة'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('انشر'));
+    await tester.pumpAndSettle();
+    final saved = (await repo.watchProducts().first).single;
+    expect(saved.price, 22000);
+    expect(saved.available, isTrue);
+  });
+
   testWidgets('admin copies the details of a similar product into a new one', (tester) async {
     usePhoneSize(tester);
     const red = Product(
