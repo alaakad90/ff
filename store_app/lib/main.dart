@@ -19,6 +19,7 @@ import 'services/store_api.dart';
 import 'services/store_repository.dart';
 import 'services/visit_tracker.dart';
 import 'state/cart.dart';
+import 'state/favorites.dart';
 import 'state/theme_settings.dart';
 import 'theme.dart';
 
@@ -87,6 +88,7 @@ class StoreApp extends StatelessWidget {
         Provider<StoreApi>.value(value: api ?? HttpStoreApi(auth)),
         Provider<DeviceHistory>.value(value: history ?? const PrefsDeviceHistory()),
         ChangeNotifierProvider(create: (_) => Cart()),
+        ChangeNotifierProvider(create: (_) => Favorites()..load()),
         // المظهر (حسب النظام/نهاري/ليلي) محفوظ على الجهاز.
         ChangeNotifierProvider<ThemeSettings>(create: (_) => themeSettings ?? (ThemeSettings()..load())),
         StreamProvider<Session>(

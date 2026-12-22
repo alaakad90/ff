@@ -7,13 +7,16 @@ import '../models/delivery.dart';
 import '../models/loyalty.dart';
 import '../models/order.dart';
 import '../models/product.dart';
+import '../models/shop_options.dart';
 import '../models/stats.dart';
 
 /// كل التعامل مع قاعدة البيانات يمر من هنا.
 abstract class StoreRepository {
   /// [includeHidden] للوحة التحكم: يرجع حتى المخفي.
   Stream<List<Product>> watchProducts({bool includeHidden = false});
-  Future<void> saveProduct(Product product); // id فارغ = منتج جديد
+  /// id فارغ = منتج جديد. [keepStock]: الكمية ما تغيرت، فما نكتبها حتى ما نمسح
+  /// اللي نقص من طلب وصل بنفس الوقت.
+  Future<void> saveProduct(Product product, {bool keepStock = false});
   Future<void> deleteProduct(String id);
 
   Stream<List<Category>> watchCategories();
@@ -80,7 +83,43 @@ abstract class StoreRepository {
   /// أجور التوصيل لكل محافظة/قضاء (الافتراضي إذا ما محفوظة).
   Stream<List<DeliveryZone>> watchDeliveryZones();
   Future<void> saveDeliveryZones(List<DeliveryZone> zones);
+
+  Stream<GiftSettings> watchGiftSettings();
+  Future<void> saveGiftSettings(GiftSettings settings);
+  Stream<DeliverySchedule> watchSchedule();
+  Future<void> saveSchedule(DeliverySchedule schedule);
+
+  /// التقييمات الموافق عليها لمنتج، الأحدث أول.
+  Stream<List<Review>> watchProductReviews(String productId);
+
+  /// المدير: كل التقييمات.
+  Stream<List<Review>> watchReviews();
+
+  Stream<List<Occasion>> watchOccasions(String userId);
+  Future<void> saveOccasion(Occasion occasion);
+  Future<void> deleteOccasion(String id);
+
+  /// توكن الموبايل الحالي لكل مناسبات الزبون (التوكن يتغير إذا بدل موبايله).
+  Future<void> refreshOccasionToken(String userId, String token);
 }
+
+Review _reviewFromMap(String id, Map<String, dynamic> d) => Review(
+      id: id,
+      productId: d['productId'] as String? ?? '',
+      productName: d['productName'] as String? ?? '',
+      name: d['name'] as String? ?? '',
+      stars: ((d['stars'] as num?)?.toInt() ?? 0).clamp(0, 5),
+      text: d['text'] as String? ?? '',
+      imageUrl: d['imageUrl'] as String? ?? '',
+      approved: d['status'] == 'approved',
+      createdAt: (d['createdAt'] as Timestamp?)?.toDate(),
+    );
+
+List<Review> _newestReviews(Iterable<Review> reviews) => reviews.toList()
+  ..sort((a, b) => (b.createdAt ?? DateTime(2100)).compareTo(a.createdAt ?? DateTime(2100)));
+
+List<Occasion> _nextFirst(Iterable<Occasion> items) =>
+    items.toList()..sort((a, b) => a.remindOn.compareTo(b.remindOn));
 
 List<Product> _sortProducts(Iterable<Product> items) =>
     items.toList()..sort((a, b) => a.name.compareTo(b.name));
@@ -118,6 +157,11 @@ StoreOrder _orderFromMap(String id, Map<String, dynamic> data) => StoreOrder(
       deliveryFee: (data['deliveryFee'] as num?)?.toInt() ?? 0,
       deliveryZone: (data['deliveryZone'] as Map?)?['name'] as String? ?? '',
       freeDelivery: (data['coupon'] as Map?)?['freeDelivery'] == true,
+      deliveryDate: data['deliveryDate'] as String? ?? '',
+      gift: OrderGift.fromMap(data['gift']),
+      giftFee: (data['giftFee'] as num?)?.toInt() ?? 0,
+      reviewed: [for (final p in data['reviewed'] as List? ?? const []) if (p is String) p],
+      holdsStock: (data['stockTaken'] as List? ?? const []).isNotEmpty && data['cancelSettledAt'] == null,
     );
 
 class FirestoreStoreRepository implements StoreRepository {
@@ -155,7 +199,16 @@ class FirestoreStoreRepository implements StoreRepository {
   }
 
   @override
-  Future<void> saveProduct(Product p) => _save('products', p.id, p.toMap());
+  Future<void> saveProduct(Product p, {bool keepStock = false}) async {
+    final data = p.toMap();
+    if (p.id.isEmpty) {
+      await _col('products').add(data);
+      return;
+    }
+    if (keepStock) data.remove('stock');
+    // merge: التقييمات بالمنتج يكتبها السيرفر، فما نمسحها.
+    await _col('products').doc(p.id).set(data, SetOptions(merge: true));
+  }
 
   @override
   Future<void> deleteProduct(String id) => _col('products').doc(id).delete();
@@ -414,6 +467,57 @@ class FirestoreStoreRepository implements StoreRepository {
   @override
   Future<void> saveDeliveryZones(List<DeliveryZone> zones) =>
       _col('settings').doc('delivery').set({'zones': zones.map((z) => z.toMap()).toList()});
+
+  @override
+  Stream<GiftSettings> watchGiftSettings() =>
+      _col('settings').doc('gift').snapshots().map((d) => GiftSettings.fromMap(d.data() ?? const {}));
+
+  @override
+  Future<void> saveGiftSettings(GiftSettings settings) => _col('settings').doc('gift').set(settings.toMap());
+
+  @override
+  Stream<DeliverySchedule> watchSchedule() =>
+      _col('settings').doc('schedule').snapshots().map((d) => DeliverySchedule.fromMap(d.data() ?? const {}));
+
+  @override
+  Future<void> saveSchedule(DeliverySchedule schedule) => _col('settings').doc('schedule').set(schedule.toMap());
+
+  // بدون orderBy حتى ما نحتاج index مركب. نرتبها بالتطبيق.
+  @override
+  Stream<List<Review>> watchProductReviews(String productId) => _col('reviews')
+      .where('productId', isEqualTo: productId)
+      .where('status', isEqualTo: 'approved')
+      .limit(100)
+      .snapshots()
+      .map((s) => _newestReviews(s.docs.map((d) => _reviewFromMap(d.id, d.data()))));
+
+  @override
+  Stream<List<Review>> watchReviews() => _col('reviews')
+      .orderBy('createdAt', descending: true)
+      .limit(200)
+      .snapshots()
+      .map((s) => s.docs.map((d) => _reviewFromMap(d.id, d.data())).toList());
+
+  @override
+  Stream<List<Occasion>> watchOccasions(String userId) => _col('occasions')
+      .where('userId', isEqualTo: userId)
+      .snapshots()
+      .map((s) => _nextFirst(s.docs.map((d) => Occasion.fromMap(d.id, d.data()))));
+
+  @override
+  Future<void> saveOccasion(Occasion occasion) => _save('occasions', occasion.id, occasion.toMap());
+
+  @override
+  Future<void> deleteOccasion(String id) => _col('occasions').doc(id).delete();
+
+  @override
+  Future<void> refreshOccasionToken(String userId, String token) async {
+    final docs = await _col('occasions').where('userId', isEqualTo: userId).get();
+    await Future.wait([
+      for (final d in docs.docs)
+        if (d.data()['pushToken'] != token) d.reference.update({'pushToken': token}),
+    ]);
+  }
 }
 
 /// نسخة بالذاكرة للاختبارات.
@@ -466,9 +570,15 @@ class InMemoryStoreRepository implements StoreRepository {
       _watch(() => _sortProducts(_products.values.where((p) => includeHidden || p.available)));
 
   @override
-  Future<void> saveProduct(Product p) {
+  Future<void> saveProduct(Product p, {bool keepStock = false}) {
     final id = p.id.isEmpty ? _newId('p') : p.id;
-    _products[id] = p.copyWith(id: id);
+    final old = _products[id];
+    _products[id] = p.copyWith(
+      id: id,
+      stock: keepStock ? old?.stock : null,
+      ratingSum: old?.ratingSum,
+      ratingCount: old?.ratingCount,
+    );
     return _changed();
   }
 
@@ -700,5 +810,59 @@ class InMemoryStoreRepository implements StoreRepository {
   Future<void> saveDeliveryZones(List<DeliveryZone> zones) {
     deliveryZones = List.of(zones);
     return _changed();
+  }
+
+  var giftSettings = const GiftSettings();
+  var schedule = const DeliverySchedule();
+  final reviews = <String, Review>{};
+  final occasions = <String, Occasion>{};
+
+  @override
+  Stream<GiftSettings> watchGiftSettings() => _watch(() => giftSettings);
+
+  @override
+  Future<void> saveGiftSettings(GiftSettings settings) {
+    giftSettings = settings;
+    return _changed();
+  }
+
+  @override
+  Stream<DeliverySchedule> watchSchedule() => _watch(() => schedule);
+
+  @override
+  Future<void> saveSchedule(DeliverySchedule value) {
+    schedule = value;
+    return _changed();
+  }
+
+  @override
+  Stream<List<Review>> watchProductReviews(String productId) =>
+      _watch(() => _newestReviews(reviews.values.where((r) => r.productId == productId && r.approved)));
+
+  @override
+  Stream<List<Review>> watchReviews() => _watch(() => _newestReviews(reviews.values));
+
+  @override
+  Stream<List<Occasion>> watchOccasions(String userId) =>
+      _watch(() => _nextFirst(occasions.values.where((o) => o.userId == userId)));
+
+  @override
+  Future<void> saveOccasion(Occasion occasion) {
+    final id = occasion.id.isEmpty ? _newId('occ') : occasion.id;
+    occasions[id] = Occasion.fromMap(id, occasion.toMap());
+    return _changed();
+  }
+
+  @override
+  Future<void> deleteOccasion(String id) {
+    occasions.remove(id);
+    return _changed();
+  }
+
+  @override
+  Future<void> refreshOccasionToken(String userId, String token) async {
+    for (final o in occasions.values.where((o) => o.userId == userId).toList()) {
+      occasions[o.id] = Occasion.fromMap(o.id, {...o.toMap(), 'pushToken': token});
+    }
   }
 }

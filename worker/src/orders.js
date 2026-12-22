@@ -6,9 +6,12 @@
 
 import { ConflictError } from './db.js';
 import { deliveryZones, findZone } from './delivery.js';
-import { computeQuote, COUPON_CODE, loyaltySettings, normalizeCode, phoneKey } from './pricing.js';
+import {
+  computeQuote, COUPON_CODE, giftSettings, loyaltySettings, normalizeCode, phoneKey, trackedStock,
+} from './pricing.js';
+import { canDeliverOn, scheduleSettings, WEEK_DAYS, weekDayOf } from './schedule.js';
 
-export const WEEK_DAYS = ['السبت', 'الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة'];
+export { WEEK_DAYS };
 const PICKUP = ['delivery', 'pickup'];
 const PRODUCT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 export const REQUEST_ID = /^[A-Za-z0-9]{16,40}$/;
@@ -81,6 +84,17 @@ export function parseCustomer(raw, pickupMethod) {
   return customer;
 }
 
+/** الطلب كهدية: { wrap, message, recipientName, recipientPhone }، أو null إذا مو هدية. */
+export function parseGift(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  return {
+    wrap: raw.wrap === true,
+    message: text(raw.message, 300),
+    recipientName: text(raw.recipientName, 100),
+    recipientPhone: text(raw.recipientPhone, 20),
+  };
+}
+
 function parseCoupon(raw) {
   const code = normalizeCode(raw);
   if (code && !COUPON_CODE.test(code)) throw new OrderError(400, 'coupon_invalid', 'الكوبون مو صحيح');
@@ -96,15 +110,17 @@ const useKeys = (uid, phone) => [uid && `u_${uid}`, phoneKey(phone) && `p_${phon
  */
 async function loadAndQuote(reader, {
   user, lines, couponCode, requestedPoints, phone, now, pickupMethod = 'delivery', zoneId = '', requireZone = false,
+  gift = null,
 }) {
   const uid = user && !user.anonymous ? user.uid : '';
   const ids = [...new Set(lines.map((l) => l.productId))];
-  const [productDocs, settingsDoc, walletDoc, couponDoc, deliveryDoc] = await Promise.all([
+  const [productDocs, settingsDoc, walletDoc, couponDoc, deliveryDoc, giftDoc] = await Promise.all([
     Promise.all(ids.map((id) => reader.get(`products/${id}`))),
     reader.get('settings/loyalty'),
     uid ? reader.get(`wallets/${uid}`) : null,
     couponCode ? reader.get(`coupons/${couponCode}`) : null,
     pickupMethod === 'delivery' && zoneId ? reader.get('settings/delivery') : null,
+    gift ? reader.get('settings/gift') : null,
   ]);
   // أجور التوصيل من إعدادات المتجر، مو من التطبيق. الاستلام من المحل بلا أجور.
   let zone = null;
@@ -126,6 +142,8 @@ async function loadAndQuote(reader, {
     if (couponDoc.data.firstOrderOnly) isFirstOrder = await firstOrder(reader, uid, phone, wallet);
   }
 
+  const giftConfig = giftSettings(giftDoc?.data);
+  const wrap = Boolean(gift?.wrap && giftConfig.enabled && giftConfig.wrapEnabled);
   const quote = computeQuote({
     lines,
     products,
@@ -139,8 +157,9 @@ async function loadAndQuote(reader, {
     requestedPoints,
     now,
     deliveryFee: zone?.fee || 0,
+    giftFee: wrap ? giftConfig.wrapPrice : 0,
   });
-  return { quote: { ...quote, zone }, uid, loyalty, wallet, walletDoc, couponDoc, useDocs };
+  return { quote: { ...quote, zone, wrap }, products, uid, loyalty, wallet, walletDoc, couponDoc, useDocs };
 }
 
 /** أول طلب للزبون؟ بالحساب وبرقم الهاتف. */
@@ -167,6 +186,7 @@ export function publicQuote(quote) {
     deliveryFee: quote.deliveryFee,
     deliveryCharged: quote.deliveryCharged,
     zone: quote.zone ? { id: quote.zone.id, name: quote.zone.name } : null,
+    giftFee: quote.giftFee,
     total: quote.total,
     pointsToEarn: quote.pointsToEarn,
   };
@@ -184,11 +204,12 @@ export async function quoteOrder(ctx, user, body) {
     now: ctx.now,
     pickupMethod: body?.pickupMethod === 'pickup' ? 'pickup' : 'delivery',
     zoneId: typeof body?.zoneId === 'string' ? body.zoneId : '',
+    gift: parseGift(body?.gift),
   });
   return { ...publicQuote(quote), balance: Number(wallet.points) || 0 };
 }
 
-function randomKey(length = 24) {
+export function randomKey(length = 24) {
   const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
   const bytes = crypto.getRandomValues(new Uint8Array(length));
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
@@ -207,6 +228,8 @@ export async function placeOrder(ctx, user, body) {
   const pickupMethod = PICKUP.includes(body?.pickupMethod) ? body.pickupMethod : null;
   if (!pickupMethod) throw new OrderError(400, 'invalid_request', 'طريقة الاستلام غلط');
   if (!WEEK_DAYS.includes(body?.deliveryDay)) throw new OrderError(400, 'invalid_request', 'اختار يوم التسليم');
+  const deliveryDate = await checkDeliveryDate(ctx, body);
+  const gift = parseGift(body?.gift);
   const customer = parseCustomer(body?.customer, pickupMethod);
   const lines = parseLines(body?.items);
   const couponCode = parseCoupon(body?.coupon);
@@ -227,6 +250,7 @@ export async function placeOrder(ctx, user, body) {
 
   const place = (tx) => createInTransaction(tx, {
     user, body, requestId, orderPath, customer, lines, couponCode, pickupMethod, zoneId, zoneMissing, pushToken, now,
+    deliveryDate, gift,
   });
 
   // إذا طلبات كثيرة سوا على نفس الكوبون أو نفس المحفظة، المعاملة ممكن تتعارض وتنعاد.
@@ -237,7 +261,7 @@ export async function placeOrder(ctx, user, body) {
   for (let attempt = 1; ; attempt++) {
     if (attempt > 1 && !(await ctx.db.get(orderPath))) {
       const { quote } = await loadAndQuote(ctx.db, {
-        user, lines, couponCode, requestedPoints: body?.points, phone: customer.phone, now, pickupMethod, zoneId, requireZone: !zoneMissing,
+        user, lines, couponCode, requestedPoints: body?.points, phone: customer.phone, now, pickupMethod, zoneId, requireZone: !zoneMissing, gift,
       });
       checkQuote(quote, body);
     }
@@ -254,12 +278,27 @@ export async function placeOrder(ctx, user, body) {
   return { orderId: requestId, ...result };
 }
 
+/** تاريخ التسليم حسب إعدادات المتجر. النسخ القديمة ترسل اسم اليوم بس، فنقبلها بلا تاريخ. */
+async function checkDeliveryDate(ctx, body) {
+  const date = body?.deliveryDate;
+  if (date === undefined) return '';
+  // إعادة نفس الطلب بعد منتصف الليل: الطلب محفوظ أصلاً، فما نرفضه بسبب التاريخ.
+  if (await ctx.db.get(`orders/${body.requestId}`)) return typeof date === 'string' ? date : '';
+  const settings = scheduleSettings((await ctx.db.get('settings/schedule'))?.data);
+  if (!canDeliverOn(date, settings, ctx.now) || weekDayOf(date) !== body.deliveryDay) {
+    throw new OrderError(409, 'invalid_date', 'هذا اليوم ما بقى متاح للتسليم، اختار يوم ثاني');
+  }
+  return date;
+}
+
 /** يرفض الطلب إذا الحساب ما يطابق اللي طلبه الزبون (منتج ما متوفر، كوبون، نقاط، سعر تغير). */
 function checkQuote(quote, body) {
   if (quote.unavailable.length) {
     const message = quote.unavailable.every((u) => u.reason === 'options')
       ? 'خيارات بعض المنتجات تغيرت، احذفها من السلة واختارها من جديد'
-      : 'بعض المنتجات ما متوفرة هسه';
+      : quote.unavailable.every((u) => u.reason === 'stock')
+        ? 'الكمية المطلوبة ما متوفرة، قلل العدد'
+        : 'بعض المنتجات ما متوفرة هسه';
     throw new OrderError(409, 'unavailable', message, { quote: publicQuote(quote) });
   }
   if (quote.couponError) {
@@ -277,6 +316,7 @@ function checkQuote(quote, body) {
 /** داخل المعاملة: يتأكد ويكتب الطلب والنقاط والكوبون سوا. */
 async function createInTransaction(tx, {
   user, body, requestId, orderPath, customer, lines, couponCode, pickupMethod, zoneId, zoneMissing, pushToken, now,
+  deliveryDate, gift,
 }) {
   const existing = await tx.get(orderPath);
   if (existing) {
@@ -289,10 +329,20 @@ async function createInTransaction(tx, {
   }
 
   const loaded = await loadAndQuote(tx, {
-    user, lines, couponCode, requestedPoints: body?.points, phone: customer.phone, now, pickupMethod, zoneId, requireZone: !zoneMissing,
+    user, lines, couponCode, requestedPoints: body?.points, phone: customer.phone, now, pickupMethod, zoneId, requireZone: !zoneMissing, gift,
   });
-  const { quote, uid, wallet, walletDoc, couponDoc, useDocs } = loaded;
+  const { quote, products, uid, wallet, walletDoc, couponDoc, useDocs } = loaded;
   checkQuote(quote, body);
+
+  // المخزون: نحجز الكمية بنفس المعاملة، فآخر قطعة ما تنباع مرتين. ترجع إذا انلغى الطلب.
+  const stockTaken = [];
+  for (const [productId, product] of products) {
+    const stock = trackedStock(product);
+    if (stock === null) continue;
+    const quantity = quote.items.filter((i) => i.productId === productId).reduce((sum, i) => sum + i.quantity, 0);
+    tx.update(`products/${productId}`, { stock: stock - quantity });
+    stockTaken.push({ productId, quantity });
+  }
 
   const order = {
     customer,
@@ -305,11 +355,14 @@ async function createInTransaction(tx, {
     deliveryFee: quote.deliveryCharged,
     ...(quote.zone ? { deliveryZone: { id: quote.zone.id, name: quote.zone.name, fee: quote.zone.fee } } : {}),
     ...(zoneMissing ? { deliveryZoneMissing: true } : {}),
+    ...(gift ? { gift: { ...gift, wrap: quote.wrap }, giftFee: quote.giftFee } : {}),
+    ...(stockTaken.length ? { stockTaken } : {}),
     total: quote.total,
     status: 'new',
     statusHistory: [{ status: 'new', at: now }],
     createdAt: now,
     deliveryDay: body.deliveryDay,
+    ...(deliveryDate ? { deliveryDate } : {}),
     pickupMethod,
     ...(uid ? { userId: uid } : {}),
     ...(pushToken ? { pushToken } : {}),
@@ -348,7 +401,7 @@ async function createInTransaction(tx, {
 }
 
 /** يقارن نصين بوقت ثابت تقريباً (حتى ما ينعرف المفتاح حرف حرف من وقت الرد). */
-function sameText(a, b) {
+export function sameText(a, b) {
   if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
@@ -363,6 +416,7 @@ export function trackingView(orderId, order) {
     statusHistory: (order.statusHistory || []).map((h) => ({ status: h.status, at: h.at?.toISOString?.() || null })),
     createdAt: order.createdAt?.toISOString?.() || null,
     deliveryDay: order.deliveryDay || '',
+    deliveryDate: order.deliveryDate || '',
     pickupMethod: order.pickupMethod || 'delivery',
     items: (order.items || []).map(({ productId, name, price, quantity, options }) => (
       { productId, name, price, quantity, ...(options?.length ? { options } : {}) })),
@@ -371,6 +425,9 @@ export function trackingView(orderId, order) {
     deliveryFee: order.deliveryFee || 0,
     deliveryZone: order.deliveryZone?.name || '',
     freeDelivery: Boolean(order.coupon?.freeDelivery),
+    giftFee: order.giftFee || 0,
+    gift: order.gift ? { wrap: Boolean(order.gift.wrap), message: order.gift.message || '', recipientName: order.gift.recipientName || '' } : null,
+    reviewed: order.reviewed || [],
     total: order.total,
   };
 }

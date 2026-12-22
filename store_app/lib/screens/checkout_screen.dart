@@ -5,6 +5,7 @@ import '../models/content.dart';
 import '../models/delivery.dart';
 import '../models/order.dart';
 import '../models/product.dart';
+import '../models/shop_options.dart';
 import '../services/auth_service.dart';
 import '../services/device_history.dart';
 import '../services/order_service.dart';
@@ -31,7 +32,15 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
   final _address = TextEditingController();
   final _notes = TextEditingController();
   final _couponField = TextEditingController();
-  String? _deliveryDay;
+  DateTime? _deliveryDate;
+  late final Stream<DeliverySchedule> _schedule = context.read<StoreRepository>().watchSchedule();
+  // الهدية: التغليف سعره من السيرفر، والباقي نص يوصل للمتجر.
+  late final Stream<GiftSettings> _giftSettings = context.read<StoreRepository>().watchGiftSettings();
+  final _recipientName = TextEditingController();
+  final _recipientPhone = TextEditingController();
+  final _giftMessage = TextEditingController();
+  bool _isGift = false;
+  bool _wrap = false;
   PickupMethod _pickup = PickupMethod.delivery;
   // المحافظة: أجور التوصيل حسبها (من لوحة التحكم).
   late final Stream<List<DeliveryZone>> _zones = context.read<StoreRepository>().watchDeliveryZones();
@@ -88,7 +97,36 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     _address.dispose();
     _notes.dispose();
     _couponField.dispose();
+    _recipientName.dispose();
+    _recipientPhone.dispose();
+    _giftMessage.dispose();
     super.dispose();
+  }
+
+  OrderGift? get _gift => _isGift
+      ? OrderGift(
+          wrap: _wrap,
+          message: _giftMessage.text.trim(),
+          recipientName: _recipientName.text.trim(),
+          recipientPhone: _recipientPhone.text.trim(),
+        )
+      : null;
+
+  void _pickDate(DateTime date) => setState(() {
+        _deliveryDate = date;
+        _dayMissing = false;
+      });
+
+  /// تاريخ أبعد من الأيام القريبة: من التقويم، بس الأيام المتاحة تنضغط.
+  Future<void> _pickLaterDate(List<DateTime> dates) async {
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: dates.first,
+      lastDate: dates.last,
+      initialDate: dates.contains(_deliveryDate) ? _deliveryDate : dates.first,
+      selectableDayPredicate: dates.contains,
+    );
+    if (picked != null && mounted) _pickDate(picked);
   }
 
   /// يحسب السعر بالسيرفر: الأسعار الحالية والكوبون والنقاط.
@@ -110,6 +148,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           customer: customer,
           pickupMethod: _pickup,
           zoneId: _zone?.id ?? '',
+          gift: _gift,
         );
     try {
       var quote = await _api.quote(request());
@@ -187,10 +226,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     final formOk = _formKey.currentState!.validate();
     final needsZone = _pickup == PickupMethod.delivery && _zone == null;
     setState(() {
-      _dayMissing = _deliveryDay == null;
+      _dayMissing = _deliveryDate == null;
       _zoneMissing = needsZone;
     });
-    if (!formOk || _deliveryDay == null || needsZone) return;
+    if (!formOk || _deliveryDate == null || needsZone) return;
 
     final quote = _quote;
     if (_api.enabled && (quote == null || quote.unavailable.isNotEmpty || quote.couponError.isNotEmpty)) {
@@ -205,6 +244,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       return;
     }
 
+    final deliveryDay = weekDayName(_deliveryDate!);
     final items = _items(context);
     final cart = context.read<Cart>();
     final session = context.read<Session>();
@@ -231,7 +271,9 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           requestId: _requestId,
           lines: items.map(OrderLine.fromCartItem).toList(),
           customer: customer,
-          deliveryDay: _deliveryDay!,
+          deliveryDay: deliveryDay,
+          deliveryDate: isoDate(_deliveryDate!),
+          gift: _gift,
           pickupMethod: _pickup,
           zoneId: _zone?.id ?? '',
           coupon: _coupon,
@@ -260,7 +302,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               : customer,
           items: items.map(OrderItem.fromCartItem).toList(),
           total: items.fold(0, (sum, item) => sum + item.total) + fee,
-          deliveryDay: _deliveryDay!,
+          deliveryDay: deliveryDay,
           pickupMethod: _pickup,
           userId: session.signedIn ? session.uid : '',
           pushToken: pushToken,
@@ -299,6 +341,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
           )
           .catchError((_) {});
     }
+    // تذكير المناسبات يوصل لآخر موبايل استعمله الزبون.
+    if (session.signedIn && pushToken.isNotEmpty) {
+      repository.refreshOccasionToken(session.uid, pushToken).catchError((_) {});
+    }
     if (!mounted) return;
 
     setState(() => _sending = false);
@@ -313,7 +359,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
         content: Text(
           [
             'راح نتصل بيك قريباً حتى نأكد الطلب.',
-            'يوم التسليم: $_deliveryDay',
+            'يوم التسليم: $deliveryDay ${_deliveryDate!.day}/${_deliveryDate!.month}',
             if (discount > 0) 'وفّرت ${formatPrice(discount)} • المجموع ${formatPrice(total)}',
             if (earn > 0) 'راح تكسب $earn نقطة بعد ما تستلم الطلب ⭐',
             if (!session.signedIn && _api.enabled) 'تكدر تتابع طلبك من الحساب ← تتبع طلباتي',
@@ -332,6 +378,56 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
     Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
+  Widget _giftSection(GiftSettings settings) {
+    if (!settings.enabled) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 8),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        secondary: const Icon(Icons.card_giftcard),
+        title: const Text('هذا الطلب هدية'),
+        value: _isGift,
+        onChanged: (v) {
+          setState(() => _isGift = v);
+          if (_wrap) _refreshQuote();
+        },
+      ),
+      if (_isGift) ...[
+        TextFormField(
+          controller: _recipientName,
+          maxLength: 100,
+          decoration: const InputDecoration(labelText: 'اسم المستلم', counterText: ''),
+          validator: (v) => (v == null || v.trim().isEmpty) ? 'اكتب اسم المستلم' : null,
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: _recipientPhone,
+          keyboardType: TextInputType.phone,
+          maxLength: 20,
+          decoration: const InputDecoration(labelText: 'هاتف المستلم (اختياري)', counterText: ''),
+        ),
+        const SizedBox(height: 12),
+        TextFormField(
+          controller: _giftMessage,
+          maxLines: 3,
+          maxLength: 300,
+          decoration: const InputDecoration(labelText: 'رسالة الكارت (اختياري)', hintText: 'كل عام وانتِ بخير...'),
+        ),
+        if (settings.wrapEnabled)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('تغليف هدية'),
+            subtitle: Text(settings.wrapPrice > 0 ? '+ ${formatPrice(settings.wrapPrice)}' : 'مجاني'),
+            value: _wrap,
+            onChanged: (v) {
+              setState(() => _wrap = v ?? false);
+              _refreshQuote();
+            },
+          ),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = widget.items ?? context.watch<Cart>().items;
@@ -348,9 +444,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
       appBar: AppBar(title: Text(_quickOrder ? 'طلب سريع' : 'إكمال الطلب')),
       body: Form(
         key: _formKey,
-        child: ListView(
+        // مو ListView: الحقول اللي برا الشاشة لازم تبقى موجودة حتى ينفحصن كلهن.
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
-          children: [
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             TextFormField(
               controller: _name,
               textInputAction: TextInputAction.next,
@@ -437,20 +534,33 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               style: theme.textTheme.titleSmall,
             ),
             const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final day in weekDays)
-                  ChoiceChip(
-                    label: Text(day),
-                    selected: _deliveryDay == day,
-                    onSelected: (_) => setState(() {
-                      _deliveryDay = day;
-                      _dayMissing = false;
-                    }),
-                  ),
-              ],
+            StreamBuilder<DeliverySchedule>(
+              stream: _schedule,
+              builder: (context, snapshot) {
+                final dates = (snapshot.data ?? const DeliverySchedule()).availableDates(DateTime.now());
+                final near = dates.take(7).toList();
+                final later = _deliveryDate != null && !near.contains(_deliveryDate) ? _deliveryDate : null;
+                return Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final date in [...near, ?later])
+                      ChoiceChip(
+                        label: Column(mainAxisSize: MainAxisSize.min, children: [
+                          Text(weekDayName(date)),
+                          Text('${date.day}/${date.month}', style: theme.textTheme.bodySmall),
+                        ]),
+                        selected: _deliveryDate == date,
+                        onSelected: (_) => _pickDate(date),
+                      ),
+                    ActionChip(
+                      avatar: const Icon(Icons.calendar_month_outlined),
+                      label: const Text('تاريخ ثاني'),
+                      onPressed: () => _pickLaterDate(dates),
+                    ),
+                  ],
+                );
+              },
             ),
             if (_dayMissing)
               Padding(
@@ -470,6 +580,10 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
               ),
             ),
             if (_api.enabled) ...[
+              StreamBuilder<GiftSettings>(
+                stream: _giftSettings,
+                builder: (context, snapshot) => _giftSection(snapshot.data ?? const GiftSettings()),
+              ),
               const SizedBox(height: 20),
               _CouponField(
                 controller: _couponField,
@@ -547,6 +661,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                                     : formatPrice(deliveryCharged),
                       ),
                     ]),
+                    if (quote != null && quote.giftFee > 0) _AmountRow(label: 'تغليف الهدية', amount: quote.giftFee),
                     const SizedBox(height: 4),
                     Row(
                       children: [
@@ -593,7 +708,7 @@ class _CheckoutScreenState extends State<CheckoutScreen> {
                 ),
               ),
             ),
-          ],
+          ]),
         ),
       ),
       bottomNavigationBar: SafeArea(

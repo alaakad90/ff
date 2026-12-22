@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 
 import '../models/order.dart';
 import '../models/product.dart';
+import '../models/shop_options.dart';
 import '../state/cart.dart';
 import 'auth_service.dart';
 
@@ -76,6 +77,7 @@ class OrderQuote {
   final int deliveryFee; // أجور المحافظة
   final int deliveryCharged; // اللي يندفع فعلاً (0 مع كوبون التوصيل المجاني)
   final bool freeDelivery;
+  final int giftFee; // تغليف الهدية
 
   const OrderQuote({
     this.items = const [],
@@ -93,6 +95,7 @@ class OrderQuote {
     this.deliveryFee = 0,
     this.deliveryCharged = 0,
     this.freeDelivery = false,
+    this.giftFee = 0,
   });
 
   int get discount => couponAmount + pointsAmount;
@@ -107,7 +110,11 @@ class OrderQuote {
         unavailable: [
           for (final u in j['unavailable'] as List? ?? const [])
             ((u['name'] as String?)?.isNotEmpty == true ? u['name'] as String : u['productId'] as String) +
-                (u['reason'] == 'options' ? ' (خياراته تغيرت، احذفه واختاره من جديد)' : ''),
+                switch (u['reason']) {
+                  'options' => ' (خياراته تغيرت، احذفه واختاره من جديد)',
+                  'stock' => (u['left'] as num? ?? 0) > 0 ? ' (باقي ${u['left']} بس، قلل العدد)' : ' (نفدت الكمية)',
+                  _ => '',
+                },
         ],
         subtotal: (j['subtotal'] as num?)?.toInt() ?? 0,
         couponCode: (j['coupon'] as Map?)?['code'] as String? ?? '',
@@ -122,6 +129,7 @@ class OrderQuote {
         deliveryFee: (j['deliveryFee'] as num?)?.toInt() ?? 0,
         deliveryCharged: (j['deliveryCharged'] as num?)?.toInt() ?? 0,
         freeDelivery: (j['coupon'] as Map?)?['freeDelivery'] == true,
+        giftFee: (j['giftFee'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -137,6 +145,8 @@ class OrderRequest {
   final int points;
   final int? expectedTotal;
   final String pushToken;
+  final String deliveryDate; // 2026-12-24
+  final OrderGift? gift;
 
   const OrderRequest({
     this.requestId = '',
@@ -149,6 +159,8 @@ class OrderRequest {
     this.points = 0,
     this.expectedTotal,
     this.pushToken = '',
+    this.deliveryDate = '',
+    this.gift,
   });
 
   Map<String, dynamic> toJson() => {
@@ -157,6 +169,8 @@ class OrderRequest {
         if (customer != null) 'customer': customer!.toMap(),
         if (customer != null) 'phone': customer!.phone,
         if (deliveryDay.isNotEmpty) 'deliveryDay': deliveryDay,
+        if (deliveryDate.isNotEmpty) 'deliveryDate': deliveryDate,
+        if (gift != null) 'gift': gift!.toMap(),
         'pickupMethod': pickupMethod.value,
         // دايماً للتوصيل (حتى لو فارغ): السيرفر يعرف إنها نسخة جديدة، فما يقبل توصيل بلا محافظة.
         if (pickupMethod == PickupMethod.delivery) 'zoneId': zoneId,
@@ -218,6 +232,12 @@ abstract class StoreApi {
 
   /// المدير بس: يغير الحالة، والسيرفر يرسل الإشعار ويضيف النقاط.
   Future<void> setOrderStatus(String orderId, OrderStatus status);
+
+  /// تقييم منتج من طلب مستلم. ينتظر موافقة المدير.
+  Future<void> submitReview(StoreOrder order, Review review);
+
+  /// المدير بس: يوافق على التقييم أو يحذفه.
+  Future<void> moderateReview(String id, {required bool approve});
 }
 
 class HttpStoreApi implements StoreApi {
@@ -328,6 +348,11 @@ class HttpStoreApi implements StoreApi {
           StatusEvent(OrderStatus.fromValue(h['status'] as String?), DateTime.tryParse(h['at'] as String? ?? '')?.toLocal()),
       ],
       pricedByServer: true,
+      deliveryDate: j['deliveryDate'] as String? ?? '',
+      gift: OrderGift.fromMap(j['gift']),
+      giftFee: (j['giftFee'] as num?)?.toInt() ?? 0,
+      reviewed: [for (final p in j['reviewed'] as List? ?? const []) p as String],
+      trackingKey: key,
     );
   }
 
@@ -340,4 +365,18 @@ class HttpStoreApi implements StoreApi {
   @override
   Future<void> setOrderStatus(String orderId, OrderStatus status) =>
       _post('/api/admin/order-status', {'orderId': orderId, 'status': status.value});
+
+  @override
+  Future<void> submitReview(StoreOrder order, Review review) => _post('/api/reviews', {
+        'orderId': order.id,
+        if (order.trackingKey.isNotEmpty) 'key': order.trackingKey,
+        'productId': review.productId,
+        'stars': review.stars,
+        if (review.text.isNotEmpty) 'text': review.text,
+        if (review.imageUrl.isNotEmpty) 'imageUrl': review.imageUrl,
+      });
+
+  @override
+  Future<void> moderateReview(String id, {required bool approve}) =>
+      _post('/api/admin/review', {'id': id, 'action': approve ? 'approve' : 'delete'});
 }

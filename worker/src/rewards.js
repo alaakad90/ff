@@ -4,7 +4,7 @@
 // أو التطبيق القديم والجديد نادوا سوا) النتيجة نفسها: النقاط تنضاف مرة وحدة،
 // والإشعار لكل حالة ينبعث مرة وحدة بس.
 
-import { loyaltySettings, pointsFor } from './pricing.js';
+import { loyaltySettings, pointsFor, trackedStock } from './pricing.js';
 import { OrderError, REQUEST_ID } from './orders.js';
 import { sendPush, statusMessage } from './push.js';
 
@@ -36,8 +36,8 @@ async function settle(tx, orderId, order, now) {
 
   if (order.status === 'done' && uid && !order.pointsAwardedAt && !order.cancelSettledAt) {
     const loyalty = loyaltySettings((await tx.get('settings/loyalty'))?.data);
-    // النقاط والدعوة على مبلغ المنتجات بس، بدون أجور التوصيل.
-    const productsPaid = (Number(order.total) || 0) - (Number(order.deliveryFee) || 0);
+    // النقاط والدعوة على مبلغ المنتجات بس، بدون أجور التوصيل وتغليف الهدية.
+    const productsPaid = (Number(order.total) || 0) - (Number(order.deliveryFee) || 0) - (Number(order.giftFee) || 0);
     const earned = pointsFor(loyalty, productsPaid);
     const referral = loyalty.referralEnabled ? await tx.get(`referrals/${uid}`) : null;
     const qualifies = referral?.data.status === 'pending'
@@ -131,6 +131,12 @@ async function settle(tx, orderId, order, now) {
       uses.forEach((use, i) => {
         if (use) tx.update(`coupons/${code}/uses/${keys[i]}`, { count: Math.max(0, (Number(use.data.count) || 0) - 1), updatedAt: now });
       });
+    }
+    // الكمية المحجوزة ترجع للمخزون (إذا المنتج بعده موجود وصاحب المتجر بعده محدد كمية).
+    for (const { productId, quantity } of order.stockTaken || []) {
+      const product = await tx.get(`products/${productId}`);
+      const stock = trackedStock(product?.data);
+      if (stock !== null) tx.update(`products/${productId}`, { stock: stock + quantity });
     }
     updates.cancelSettledAt = now;
   }

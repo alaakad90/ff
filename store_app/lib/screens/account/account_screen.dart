@@ -8,8 +8,10 @@ import '../../state/theme_settings.dart';
 import '../../widgets/brand_logo.dart';
 import '../about_screen.dart';
 import '../admin/admin_home.dart';
+import '../favorites_screen.dart';
 import 'guest_orders_screen.dart';
 import 'my_orders_screen.dart';
+import 'occasions_screen.dart';
 import 'wallet_screen.dart';
 
 /// تبويب الحساب. إذا اللي داخل مدير، تنفتح لوحة التحكم مباشرة.
@@ -30,6 +32,18 @@ class AccountScreen extends StatelessWidget {
 void _push(BuildContext context, Widget page) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => page));
 
+class _FavoritesTile extends StatelessWidget {
+  const _FavoritesTile();
+
+  @override
+  Widget build(BuildContext context) => ListTile(
+        leading: const Icon(Icons.favorite_border),
+        title: const Text('المفضلة'),
+        trailing: const Icon(Icons.chevron_left),
+        onTap: () => _push(context, const FavoritesScreen()),
+      );
+}
+
 class _GuestAccount extends StatelessWidget {
   const _GuestAccount();
 
@@ -45,6 +59,8 @@ class _GuestAccount extends StatelessWidget {
           Card(
             child: Column(
               children: [
+                const _FavoritesTile(),
+                const Divider(height: 1),
                 ThemeModeTile(settings: context.read<ThemeSettings>()),
                 const Divider(height: 1),
                 ListTile(
@@ -124,6 +140,16 @@ class _CustomerAccount extends StatelessWidget {
                   subtitle: const Text('النقاط، كوبوناتي، وادعُ صديق'),
                   trailing: const Icon(Icons.chevron_left),
                   onTap: () => _push(context, WalletScreen(userId: session.uid)),
+                ),
+                const Divider(height: 1),
+                const _FavoritesTile(),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.cake_outlined),
+                  title: const Text('مناسباتي'),
+                  subtitle: const Text('نذكرك قبل أعياد الميلاد والمناسبات'),
+                  trailing: const Icon(Icons.chevron_left),
+                  onTap: () => _push(context, OccasionsScreen(userId: session.uid)),
                 ),
                 const Divider(height: 1),
                 ThemeModeTile(settings: context.read<ThemeSettings>()),
@@ -210,7 +236,7 @@ class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'راح ينحذف حسابك ومعلوماتك المحفوظة (الاسم والهاتف والعنوان)، وما تكدر ترجعها.\n'
+              'راح ينحذف حسابك ومعلوماتك المحفوظة (الاسم والهاتف والعنوان والمناسبات)، وما تكدر ترجعها.\n'
               'الطلبات اللي سويتها تبقى عند المتجر حتى نكمل توصيلها وحساباتنا.',
             ),
             if (widget.askPassword) ...[

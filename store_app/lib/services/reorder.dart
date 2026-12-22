@@ -1,3 +1,4 @@
+import '../models/name_design.dart';
 import '../models/order.dart';
 import '../models/product.dart';
 import '../state/cart.dart';
@@ -13,7 +14,7 @@ class ReorderLine {
 
   ReorderChange get change {
     final p = product;
-    if (p == null || !p.available || p.price <= 0 || !optionsStillValid(p, item.options)) {
+    if (p == null || !p.available || p.price <= 0 || item.quantity > p.maxQuantity || !optionsStillValid(p, item.options)) {
       return ReorderChange.unavailable;
     }
     final now = p.priceWith(item.options);
@@ -48,6 +49,7 @@ List<CartItem> reorderCartItems(List<ReorderLine> lines) => [
 bool optionsStillValid(Product product, Map<String, String> chosen) {
   for (final e in chosen.entries) {
     final field = product.options.where((o) => o.name == e.key).firstOrNull;
+    if (field == null && (nameOptionValid(product, e.key, e.value) ?? false)) continue;
     if (field == null || !field.choices.contains(e.value)) return false;
   }
   return product.options.every((o) => !o.required || chosen.containsKey(o.name));

@@ -10,6 +10,7 @@ import '../widgets/product_grid.dart';
 import '../widgets/product_image.dart';
 import '../widgets/smart_offers.dart';
 import 'categories_screen.dart';
+import 'favorites_screen.dart';
 import 'search_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -51,6 +52,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   children: [
                     const BrandLogo(height: 34),
                     const Spacer(),
+                    IconButton(
+                      tooltip: 'المفضلة',
+                      icon: const Icon(Icons.favorite_border),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(builder: (_) => const FavoritesScreen()),
+                      ),
+                    ),
                   ],
                 ),
               ),

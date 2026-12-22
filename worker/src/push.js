@@ -1,12 +1,12 @@
 // إشعارات Firebase Cloud Messaging: للزبون لما المدير يغير حالة الطلب،
 // ولصاحب المتجر لما يجي طلب جديد.
 
-import { formatPrice } from './telegram.js';
+import { deliveryLabel, formatPrice } from './telegram.js';
 
 /** نص الإشعار لكل حالة. الحالات اللي مو هنا (جديد، ملغي) ما ينبعث إلها إشعار. */
 export function statusMessage(order) {
   const pickup = order.pickupMethod === 'pickup';
-  const day = order.deliveryDay ? ` يوم التسليم: ${order.deliveryDay}.` : '';
+  const day = order.deliveryDay ? ` يوم التسليم: ${deliveryLabel(order)}.` : '';
   switch (order.status) {
     case 'confirmed':
       return { title: '✅ انقبل طلبك', body: `استلمنا طلبك وراح نبدي نجهزه.${day}` };
@@ -15,7 +15,7 @@ export function statusMessage(order) {
         ? { title: '📦 طلبك جاهز', body: 'طلبك جاهز، تكدر تستلمه من المحل.' }
         : { title: '🚚 طلبك بالطريق', body: 'طلبك طلع للتوصيل وراح يوصلك قريباً.' };
     case 'done':
-      return { title: '🎉 تم تسليم طلبك', body: 'شكراً لأنك تسوقت من لاكاسا!' };
+      return { title: '🎉 تم تسليم طلبك', body: 'شكراً لأنك تسوقت من لاكاسا! قيّم المنتجات من صفحة طلبك.' };
     default:
       return null;
   }
@@ -24,7 +24,7 @@ export function statusMessage(order) {
 /** إشعار صاحب المتجر بطلب جديد. */
 export function newOrderMessage(order) {
   const customer = order.customer || {};
-  const parts = [customer.name, formatPrice(Number(order.total) || 0), order.deliveryDay].filter(Boolean);
+  const parts = [customer.name, formatPrice(Number(order.total) || 0), deliveryLabel(order)].filter(Boolean);
   return { title: '🛍️ طلب جديد', body: parts.join(' • ') };
 }
 

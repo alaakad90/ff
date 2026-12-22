@@ -20,9 +20,11 @@ import { getAccessToken } from './google.js';
 import {
   OrderError, placeOrder, quoteOrder, trackOrder,
 } from './orders.js';
+import { remindOccasions } from './occasions.js';
 import { privacyPage, supportPage } from './pages.js';
 import { newOrderMessage, sendPush, statusMessage } from './push.js';
 import { applyReferral, referralCode } from './referrals.js';
+import { moderateReview, submitReview } from './reviews.js';
 import { setOrderStatus } from './rewards.js';
 import { buildMessage, sendTelegram } from './telegram.js';
 
@@ -156,6 +158,24 @@ async function createOrder(ctx, user, body) {
   };
 }
 
+/** التقييم ينحفظ أول؛ تنبيه التليجرام إضافة. */
+async function createReview(ctx, user, body) {
+  const { review } = await submitReview(ctx, user, body);
+  await sendTelegram({
+    botToken: ctx.env.BOT_TOKEN,
+    chatId: ctx.env.CHAT_ID,
+    text: [
+      '⭐ تقييم جديد ينتظر موافقتك',
+      `📦 ${review.productName}`,
+      `${'⭐'.repeat(review.stars)} من ${review.name}`,
+      review.text && `💬 ${review.text}`,
+      review.imageUrl && `🖼️ ${review.imageUrl}`,
+    ].filter(Boolean).join('\n'),
+    fetchImpl: ctx.fetchImpl,
+  }).catch((error) => console.error('review announce failed', error));
+  return { ok: true };
+}
+
 async function requireAdmin(ctx, user) {
   if (!user || user.anonymous || !(await ctx.db.get(`admins/${user.uid}`))) {
     throw new OrderError(403, 'forbidden', 'هذا للمدير بس');
@@ -167,6 +187,11 @@ const API = {
   '/api/quote': (ctx, user, body) => quoteOrder(ctx, user, body),
   '/api/orders': createOrder,
   '/api/orders/track': (ctx, _user, body) => trackOrder(ctx, body),
+  '/api/reviews': createReview,
+  '/api/admin/review': async (ctx, user, body) => {
+    await requireAdmin(ctx, user);
+    return moderateReview(ctx, body);
+  },
   '/api/referral/code': (ctx, user) => referralCode(ctx, user),
   '/api/referral/apply': (ctx, user, body) => applyReferral(ctx, user, body),
   '/api/admin/order-status': async (ctx, user, body) => {
@@ -242,6 +267,12 @@ async function storeInfo(env) {
 }
 
 export default {
+  /** جدول Cloudflare: تذكير المناسبات. */
+  async scheduled(_event, env) {
+    if (!env.FIREBASE_SERVICE_ACCOUNT) return;
+    await remindOccasions(await defaultContext(env));
+  },
+
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/' && request.method === 'GET') {

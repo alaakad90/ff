@@ -143,3 +143,32 @@ describe('referrals and smart offers', () => {
     await assertFails(setDoc(doc(as('u1'), 'settings/loyalty'), { pointsPer1000: 2 }));
   });
 });
+
+describe('reviews and occasions', () => {
+  beforeEach(() => env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), 'reviews/ok'), { productId: 'p1', status: 'approved', stars: 5 });
+    await setDoc(doc(ctx.firestore(), 'reviews/wait'), { productId: 'p1', status: 'pending', stars: 1 });
+  }));
+
+  it('customers read approved reviews only, and nobody writes them from the app', async () => {
+    const guest = as(null);
+    const list = (status) => getDocs(query(collection(guest, 'reviews'), where('productId', '==', 'p1'), where('status', '==', status)));
+    await assertSucceeds(list('approved'));
+    await assertFails(list('pending'));
+    await assertSucceeds(getDocs(collection(as('admin1'), 'reviews')));
+    await assertFails(setDoc(doc(as('u1'), 'reviews/x'), { productId: 'p1', status: 'approved', stars: 5 }));
+    await assertFails(updateDoc(doc(as('u1'), 'reviews/wait'), { status: 'approved' }));
+  });
+
+  it('occasions are private to their owner', async () => {
+    const o = { userId: 'u1', title: 'عيد ميلاد', month: 5, day: 20, daysBefore: 7, remindOn: '2027-05-13', pushToken: 't' };
+    await assertSucceeds(setDoc(doc(as('u1'), 'occasions/a'), o));
+    await assertSucceeds(getDocs(query(collection(as('u1'), 'occasions'), where('userId', '==', 'u1'))));
+    await assertFails(getDoc(doc(as('u2'), 'occasions/a')));
+    await assertFails(setDoc(doc(as('u2'), 'occasions/b'), o));
+    await assertFails(setDoc(doc(as('u1'), 'occasions/c'), { ...o, month: 13 }));
+    await assertFails(setDoc(doc(as('u1'), 'occasions/c'), { ...o, remindOn: 'soon' }));
+    await assertFails(deleteDoc(doc(as('u2'), 'occasions/a')));
+    await assertSucceeds(deleteDoc(doc(as('u1'), 'occasions/a')));
+  });
+});

@@ -120,7 +120,7 @@ class OrderSummaryCard extends StatelessWidget {
                   Text(formatPrice(item.total)),
                 ]),
               const Divider(),
-              if (order.deliveryDay.isNotEmpty) Text('${order.pickupMethod.label} • ${order.deliveryDay}'),
+              if (order.deliveryDay.isNotEmpty) Text('${order.pickupMethod.label} • ${order.deliveryLabel}'),
               OrderAmounts(order: order),
               Wrap(
                 alignment: WrapAlignment.spaceBetween,

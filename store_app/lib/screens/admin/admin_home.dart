@@ -21,6 +21,8 @@ import 'content_editors.dart';
 import 'loyalty_admin.dart';
 import 'product_edit_screen.dart';
 import 'reports_tab.dart';
+import 'reviews_tab.dart';
+import 'shop_settings_tab.dart';
 import 'stats_tab.dart';
 
 /// لوحة التحكم. تنفتح بتبويب الحساب لما صاحب المتجر يسجل دخول.
@@ -55,7 +57,7 @@ class _AdminHomeState extends State<AdminHome> {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 12,
+      length: 14,
       child: Scaffold(
         appBar: AppBar(
           title: const Text('لوحة التحكم'),
@@ -83,6 +85,8 @@ class _AdminHomeState extends State<AdminHome> {
               Tab(icon: Icon(Icons.view_carousel_outlined), text: 'العروض'),
               Tab(icon: Icon(Icons.local_offer_outlined), text: 'الكوبونات'),
               Tab(icon: Icon(Icons.local_shipping_outlined), text: 'التوصيل'),
+              Tab(icon: Icon(Icons.card_giftcard), text: 'الهدايا والمواعيد'),
+              Tab(icon: Icon(Icons.star_border), text: 'التقييمات'),
               Tab(icon: Icon(Icons.stars_outlined), text: 'الولاء'),
               Tab(icon: Icon(Icons.auto_awesome), text: 'عروض ذكية'),
               Tab(icon: Icon(Icons.play_circle_outline), text: 'الريلز'),
@@ -99,6 +103,8 @@ class _AdminHomeState extends State<AdminHome> {
           _BannersTab(),
           CouponsTab(),
           DeliveryFeesTab(),
+          ShopSettingsTab(),
+          ReviewsTab(),
           LoyaltySettingsTab(),
           RecommendationRulesTab(),
           _ReelsTab(),
@@ -293,11 +299,12 @@ class _OrderCard extends StatelessWidget {
           const SizedBox(height: 12),
           info(Icons.phone, SelectableText(customer.phone, textDirection: TextDirection.ltr)),
           if (order.deliveryDay.isNotEmpty)
-            info(Icons.event, Text('${order.pickupMethod.label} • ${order.deliveryDay}')),
+            info(Icons.event, Text('${order.pickupMethod.label} • ${order.deliveryLabel}')),
           if (order.deliveryZone.isNotEmpty)
             info(Icons.map_outlined, Text('${order.deliveryZone} • التوصيل ${order.freeDelivery ? 'مجاني' : formatPrice(order.deliveryFee)}')),
           if (customer.address.isNotEmpty)
             info(Icons.location_on, SelectableText(customer.address)),
+          if (order.gift case final gift?) info(Icons.card_giftcard, GiftDetails(gift: gift)),
           if (customer.notes.isNotEmpty) info(Icons.note_alt_outlined, Text(customer.notes)),
           const Divider(),
           for (final item in order.items) ...[
@@ -385,7 +392,7 @@ class _OrderCard extends StatelessWidget {
 Future<void> _deleteOrder(BuildContext context, StoreOrder order) async {
   final holdsRewards = order.pricedByServer &&
       order.status != OrderStatus.cancelled &&
-      (order.pointsUsed > 0 || order.couponCode.isNotEmpty);
+      (order.pointsUsed > 0 || order.couponCode.isNotEmpty || order.holdsStock);
   final confirmed = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
@@ -393,7 +400,7 @@ Future<void> _deleteOrder(BuildContext context, StoreOrder order) async {
       content: Text([
         'راح ينحذف طلب ${order.customer.name} (${formatPrice(order.total)}) نهائياً، ويختفي من التقارير.',
         if (holdsRewards)
-          '⚠️ هذا الطلب بيه نقاط أو كوبون. إذا تريد ترجعها للزبون، غيّر الحالة لـ "ملغي" أول وبعدين احذفه.',
+          '⚠️ هذا الطلب بيه نقاط أو كوبون أو كمية من المخزن. إذا تريد ترجعها، غيّر الحالة لـ "ملغي" أول وبعدين احذفه.',
       ].join('\n\n')),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('لا')),
@@ -449,11 +456,12 @@ class _ProductsTab extends StatelessWidget {
             title: Text(product.name),
             subtitle: Text('${formatPrice(product.price)}'
                 '${product.onSale ? ' (كان ${formatPrice(product.oldPrice)}، خصم ${product.discountPercent}%)' : ''}'
-                ' • ${category?.name ?? 'بدون قسم'}'),
+                ' • ${category?.name ?? 'بدون قسم'}'
+                '${product.stock == null ? '' : ' • بالمخزن ${product.stock}'}'),
             trailing: Switch(
               value: product.available,
               onChanged: (v) =>
-                  context.read<StoreRepository>().saveProduct(product.copyWith(available: v)),
+                  context.read<StoreRepository>().saveProduct(product.copyWith(available: v), keepStock: true),
             ),
           ),
         );
