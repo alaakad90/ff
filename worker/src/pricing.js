@@ -129,9 +129,9 @@ export function pointsFor(loyalty, paid) {
 export const NAME_TEXT = 'الاسم على المنتج';
 export const NAME_FONT = 'خط الاسم';
 
-/** null: الاختيار مو من حقول الكتابة. وإلا: هل هو صحيح حسب إعدادات المنتج. */
+/** اختيار من حقول الكتابة، وصحيح حسب إعدادات المنتج. */
 function validNameChoice(product, name, value) {
-  if (name !== NAME_TEXT && name !== NAME_FONT) return null;
+  if (name !== NAME_TEXT && name !== NAME_FONT) return false;
   const design = product?.nameDesign;
   if (!design || typeof design !== 'object') return false;
   if (name === NAME_FONT) return Array.isArray(design.fonts) && design.fonts.includes(value);
@@ -159,10 +159,9 @@ export function giftSettings(raw = {}) {
 export function validOptions(product, chosen) {
   const fields = Array.isArray(product?.options) ? product.options : [];
   for (const { name, value } of chosen) {
-    const nameChoice = validNameChoice(product, name, value);
-    if (nameChoice === false) return false;
-    if (nameChoice) continue;
     const field = fields.find((f) => f?.name === name);
+    // إذا صاحب المتجر سوى حقل عادي بنفس الاسم، الحقل هو الأساس.
+    if (!field && validNameChoice(product, name, value)) continue;
     if (!field || !Array.isArray(field.choices) || !field.choices.includes(value)) return false;
   }
   if (!chosen.length) return true;

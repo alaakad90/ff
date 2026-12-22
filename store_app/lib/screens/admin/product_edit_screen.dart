@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/content.dart';
+import '../../models/name_design.dart';
 import '../../models/product.dart';
 import '../../services/media_uploader.dart';
 import '../../services/similar_products.dart';
@@ -14,6 +15,7 @@ import '../../widgets/price_tag.dart';
 import '../../widgets/product_image.dart';
 import '../product_screen.dart';
 import 'content_editors.dart' show validateHttpsUrl;
+import 'name_design_editor.dart';
 import 'product_options_editor.dart';
 
 class ProductEditScreen extends StatefulWidget {
@@ -38,7 +40,11 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late String _categoryId = widget.product?.categoryId ?? '';
   late bool _available = widget.product?.available ?? true;
   late final _options = [for (final o in widget.product?.options ?? const <ProductOption>[]) OptionDraft.from(o)];
+  late final _images = [...?widget.product?.images]; // الصور الإضافية
+  late final _stock = TextEditingController(text: widget.product?.stock?.toString());
+  late NameDesign? _nameDesign = widget.product?.nameDesign;
   bool _saving = false;
+  bool _uploading = false;
 
   // للمنتج الجديد: كل المنتجات (حتى المخفية)، حتى نقترح منتج مشابه تنسخ تفاصيله.
   List<Product> _catalog = const [];
@@ -65,6 +71,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
     _price.dispose();
     _oldPrice.dispose();
     _imageUrl.dispose();
+    _stock.dispose();
     for (final o in _options) {
       o.dispose();
     }
@@ -90,6 +97,11 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         imageUrl: _imageUrl.text.trim(),
         available: _available,
         options: [for (final o in _options) o.toOption()],
+        images: List.of(_images),
+        stock: int.tryParse(_stock.text.replaceAll(',', '').trim()),
+        nameDesign: _nameDesign,
+        ratingSum: widget.product?.ratingSum ?? 0,
+        ratingCount: widget.product?.ratingCount ?? 0,
       );
   }
 
@@ -111,6 +123,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
       fill(_price, source.price.toString(), last?.price.toString());
       fill(_description, source.description, last?.description);
       if (_categoryId.isEmpty || _categoryId == last?.categoryId) _categoryId = source.categoryId;
+      _nameDesign ??= source.nameDesign;
       if (!keptOptions) {
         for (final o in _options) {
           o.dispose();
@@ -157,7 +170,37 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   }
 
   void _saveProduct(Product product) =>
-      _run(() => context.read<StoreRepository>().saveProduct(product), 'ما كدرنا نحفظ المنتج');
+      _run(
+        () => context.read<StoreRepository>().saveProduct(product, keepStock: product.stock == widget.product?.stock),
+        'ما كدرنا نحفظ المنتج',
+      );
+
+  Future<void> _addImage() async {
+    final uploader = context.read<MediaUploader>();
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _uploading = true);
+    try {
+      final url = await uploader.pickAndUpload(MediaKind.image);
+      if (url != null && mounted) setState(() => _images.add(url));
+    } on UploadException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('ما كدرنا نفتح المعرض')));
+    } finally {
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  /// يخليها الصورة الرئيسية، والرئيسية القديمة تصير إضافية.
+  void _makeMain(int i) => setState(() {
+        final old = _imageUrl.text.trim();
+        _imageUrl.text = _images[i];
+        if (old.isEmpty) {
+          _images.removeAt(i);
+        } else {
+          _images[i] = old;
+        }
+      });
 
   /// يفتح صفحة المنتج مثل ما يشوفها الزبون، باللي مكتوب هسه وقبل ما ينحفظ شي.
   Future<void> _preview() async {
@@ -296,6 +339,31 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
               onChanged: () => setState(() {}),
               validator: validateHttpsUrl,
             ),
+            if (_images.isNotEmpty || context.read<MediaUploader>().enabled) ...[
+              const SizedBox(height: 12),
+              _ExtraImages(
+                urls: _images,
+                uploading: _uploading,
+                onAdd: _images.length < 9 && context.read<MediaUploader>().enabled ? _addImage : null,
+                onMain: _makeMain,
+                onRemove: (i) => setState(() => _images.removeAt(i)),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _stock,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'الكمية بالمخزن (اختياري)',
+                helperText: 'تنقص بنفسها ويا كل طلب، وترجع إذا انلغى. اتركها فارغة إذا بلا حد.',
+                helperMaxLines: 2,
+              ),
+              validator: (v) {
+                final text = (v ?? '').replaceAll(',', '').trim();
+                final n = int.tryParse(text);
+                return text.isEmpty || (n != null && n >= 0 && n <= 1000000) ? null : 'اكتب رقم صحيح';
+              },
+            ),
             const SizedBox(height: 4),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -305,6 +373,12 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             ),
             const Divider(height: 32),
             ProductOptionsEditor(drafts: _options),
+            const Divider(height: 32),
+            NameDesignEditor(
+              product: _draft,
+              design: _nameDesign,
+              onChanged: (d) => setState(() => _nameDesign = d),
+            ),
           ]),
         ),
       ),
@@ -316,14 +390,14 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.visibility_outlined),
                 label: const Text('معاينة'),
-                onPressed: _saving ? null : _preview,
+                onPressed: _saving || _uploading ? null : _preview,
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               flex: 2,
               child: FilledButton(
-                onPressed: _saving ? null : _save,
+                onPressed: _saving || _uploading ? null : _save,
                 child: const Text('حفظ'),
               ),
             ),
@@ -331,6 +405,75 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         ),
       ),
     );
+  }
+}
+
+/// الصور الإضافية: إضافة، حذف، أو تخلي وحدة هي الرئيسية.
+class _ExtraImages extends StatelessWidget {
+  final List<String> urls;
+  final bool uploading;
+  final VoidCallback? onAdd;
+  final ValueChanged<int> onMain;
+  final ValueChanged<int> onRemove;
+
+  const _ExtraImages({
+    required this.urls,
+    required this.uploading,
+    required this.onAdd,
+    required this.onMain,
+    required this.onRemove,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    Widget action(String tooltip, IconData icon, VoidCallback onPressed) => IconButton(
+          tooltip: tooltip,
+          iconSize: 18,
+          visualDensity: VisualDensity.compact,
+          icon: Icon(icon),
+          onPressed: onPressed,
+        );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('صور إضافية (الزبون يسحبها يمين ويسار)'),
+      const SizedBox(height: 8),
+      Wrap(spacing: 8, runSpacing: 8, children: [
+        for (final (i, url) in urls.indexed)
+          SizedBox(
+            width: 84,
+            child: Column(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox.square(
+                  dimension: 84,
+                  child: NetImage(
+                    url: url,
+                    placeholder: ColoredBox(
+                      color: colors.surfaceContainerHighest,
+                      child: const Icon(Icons.image_outlined),
+                    ),
+                  ),
+                ),
+              ),
+              Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                action('خليها الرئيسية', Icons.star_border, () => onMain(i)),
+                action('شيل الصورة', Icons.close, () => onRemove(i)),
+              ]),
+            ]),
+          ),
+        if (onAdd != null)
+          SizedBox.square(
+            dimension: 84,
+            child: OutlinedButton(
+              style: OutlinedButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero),
+              onPressed: uploading ? null : onAdd,
+              child: uploading
+                  ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.add_photo_alternate_outlined, semanticLabel: 'أضف صورة'),
+            ),
+          ),
+      ]),
+    ]);
   }
 }
 

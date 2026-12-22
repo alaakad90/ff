@@ -1,3 +1,5 @@
+import 'name_design.dart';
+
 class Product {
   final String id;
   final String name;
@@ -5,9 +7,15 @@ class Product {
   final int price; // بالدينار العراقي
   final int oldPrice; // السعر قبل التخفيض (يبين مشطوب)، 0 = ماكو تخفيض
   final String categoryId;
-  final String imageUrl;
+  final String imageUrl; // الصورة الرئيسية
+  final List<String> images; // صور إضافية
   final bool available;
   final List<ProductOption> options; // حقول يختارها الزبون، مثل اللون أو نوع الخط
+
+  final int? stock; // الكمية بالمخزن، null = بلا حد
+  final NameDesign? nameDesign; // الزبون يكتب اسم ويشوفه على الصورة
+  final int ratingSum; // يكتبهم السيرفر بس (بعد الموافقة على التقييم)
+  final int ratingCount;
 
   const Product({
     this.id = '',
@@ -17,9 +25,27 @@ class Product {
     this.oldPrice = 0,
     required this.categoryId,
     this.imageUrl = '',
+    this.images = const [],
     this.available = true,
     this.options = const [],
+    this.stock,
+    this.nameDesign,
+    this.ratingSum = 0,
+    this.ratingCount = 0,
   });
+
+  List<String> get allImages => [if (imageUrl.isNotEmpty) imageUrl, ...images];
+
+  bool get soldOut => stock != null && stock! <= 0;
+
+  /// أكثر كمية يكدر يطلبها.
+  int get maxQuantity => stock ?? 999;
+
+  /// متوسط النجوم، أو 0 إذا ماكو تقييمات.
+  double get rating => ratingCount > 0 ? ratingSum / ratingCount : 0;
+
+  /// لازم الزبون يفتح صفحة المنتج ويختار قبل الإضافة للسلة.
+  bool get needsChoices => options.any((o) => o.required) || (nameDesign?.required ?? false);
 
   /// عليه تخفيض: السعر القديم أكبر من الحالي.
   bool get onSale => oldPrice > price && price > 0;
@@ -41,11 +67,19 @@ class Product {
       oldPrice: (data['oldPrice'] as num?)?.toInt() ?? 0,
       categoryId: data['categoryId'] as String? ?? '',
       imageUrl: data['imageUrl'] as String? ?? '',
+      images: [
+        for (final i in data['images'] as List? ?? const [])
+          if (i is String && i.isNotEmpty) i,
+      ],
       available: data['available'] as bool? ?? true,
       options: [
         for (final o in data['options'] as List? ?? const [])
           if (o is Map) ProductOption.fromMap(Map<String, dynamic>.from(o)),
       ].where((o) => o.name.isNotEmpty && o.choices.isNotEmpty).toList(),
+      stock: (data['stock'] as num?)?.toInt(),
+      nameDesign: NameDesign.fromMap(data['nameDesign']),
+      ratingSum: (data['ratingSum'] as num?)?.toInt() ?? 0,
+      ratingCount: (data['ratingCount'] as num?)?.toInt() ?? 0,
     );
   }
 
@@ -56,11 +90,14 @@ class Product {
         'oldPrice': onSale ? oldPrice : 0,
         'categoryId': categoryId,
         'imageUrl': imageUrl,
+        'images': images,
         'available': available,
         'options': [for (final o in options) o.toMap()],
+        'stock': stock,
+        'nameDesign': nameDesign?.toMap(),
       };
 
-  Product copyWith({String? id, bool? available}) {
+  Product copyWith({String? id, bool? available, int? stock, int? ratingSum, int? ratingCount}) {
     return Product(
       id: id ?? this.id,
       name: name,
@@ -69,8 +106,13 @@ class Product {
       oldPrice: oldPrice,
       categoryId: categoryId,
       imageUrl: imageUrl,
+      images: images,
       available: available ?? this.available,
       options: options,
+      stock: stock ?? this.stock,
+      nameDesign: nameDesign,
+      ratingSum: ratingSum ?? this.ratingSum,
+      ratingCount: ratingCount ?? this.ratingCount,
     );
   }
 }

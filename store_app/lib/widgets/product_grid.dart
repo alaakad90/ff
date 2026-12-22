@@ -4,9 +4,11 @@ import 'package:provider/provider.dart';
 import '../models/product.dart';
 import '../screens/product_screen.dart';
 import '../state/cart.dart';
+import '../state/favorites.dart';
 import '../theme.dart';
 import 'price_tag.dart';
 import 'product_image.dart';
+import 'reviews.dart' show starColor;
 
 void showAddedToCart(BuildContext context, Product product) {
   ScaffoldMessenger.of(context)
@@ -15,6 +17,36 @@ void showAddedToCart(BuildContext context, Product product) {
       content: Text('انضاف "${product.name}" للسلة'),
       duration: const Duration(seconds: 1),
     ));
+}
+
+void showStockLimit(BuildContext context, Product product) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text('باقي ${product.maxQuantity} بس من "${product.name}"، وبسلتك ${context.read<Cart>().quantityOf(product)}')));
+}
+
+/// "باقي 3" إذا الكمية قليلة، أو "نفدت الكمية". null إذا أكو هواية أو المدير ما محدد كمية.
+String? stockLabel(Product product) => switch (product.stock) {
+      null => null,
+      <= 0 => 'نفدت الكمية',
+      <= 5 => 'باقي ${product.stock}',
+      _ => null,
+    };
+
+const _labelStyle = TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700);
+
+class _ImageLabel extends StatelessWidget {
+  final Color color;
+  final Widget child;
+
+  const _ImageLabel({required this.color, required this.child});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(8)),
+        child: child,
+      );
 }
 
 /// شبكة منتجات داخل CustomScrollView.
@@ -82,6 +114,29 @@ class ProductCard extends StatelessWidget {
                         ),
                       ),
                     ),
+                  PositionedDirectional(top: 4, end: 4, child: FavoriteButton(product: product, onImage: true)),
+                  if (product.ratingCount > 0)
+                    PositionedDirectional(
+                      bottom: 8,
+                      start: 8,
+                      child: _ImageLabel(
+                        color: Colors.black54,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          const Icon(Icons.star, size: 13, color: starColor),
+                          const SizedBox(width: 3),
+                          Text(product.rating.toStringAsFixed(1), style: _labelStyle),
+                        ]),
+                      ),
+                    ),
+                  if (stockLabel(product) case final label?)
+                    PositionedDirectional(
+                      bottom: 8,
+                      end: 8,
+                      child: _ImageLabel(
+                        color: product.soldOut ? Colors.black87 : brandRed,
+                        child: Text(label, style: _labelStyle),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -115,14 +170,16 @@ class ProductCard extends StatelessWidget {
                     tooltip: 'أضف للسلة',
                     iconSize: 20,
                     icon: const Icon(Icons.add_shopping_cart),
-                    onPressed: () {
+                    onPressed: product.soldOut ? null : () {
                       // منتج بيه خيارات إجبارية (مثل اللون): يفتح صفحته حتى الزبون يختار.
-                      if (product.options.any((o) => o.required)) {
+                      if (product.needsChoices) {
                         Navigator.of(context)
                             .push(MaterialPageRoute(builder: (_) => ProductScreen(product: product)));
                         return;
                       }
-                      context.read<Cart>().add(product);
+                      final cart = context.read<Cart>();
+                      if (!cart.canAdd(product)) return showStockLimit(context, product);
+                      cart.add(product);
                       showAddedToCart(context, product);
                     },
                   ),

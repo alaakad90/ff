@@ -78,6 +78,8 @@ flutter:
 
   assets:
     - assets/images/
+    # خطوط الكتابة على المنتجات: تتحمل من الكود وقت الحاجة، مو بقائمة fonts.
+    - assets/name_fonts/
 
   fonts:
     - family: IBMPlexSansArabic

@@ -228,6 +228,11 @@ class FirebaseAuthService implements AuthService {
         // إذا قواعد Firestore بعدها القديمة (ما تسمح بالحذف)، نمسح المعلومات على الأقل.
         await profile.set({'name': '', 'phone': '', 'address': ''}).catchError((_) {});
       }
+      // المناسبات المحفوظة للتذكير تنحذف ويا الحساب.
+      try {
+        final occasions = await _db.collection('occasions').where('userId', isEqualTo: user.uid).get();
+        await Future.wait(occasions.docs.map((d) => d.reference.delete()));
+      } catch (_) {}
       await user.delete();
       await signOut();
       return true;

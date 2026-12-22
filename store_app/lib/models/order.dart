@@ -123,6 +123,32 @@ class OrderItem {
       };
 }
 
+/// تفاصيل الهدية: لمن، وشنو ينكتب على الكارت، ويا تغليف أو لا.
+class OrderGift {
+  final bool wrap;
+  final String message;
+  final String recipientName;
+  final String recipientPhone;
+
+  const OrderGift({this.wrap = false, this.message = '', this.recipientName = '', this.recipientPhone = ''});
+
+  static OrderGift? fromMap(Object? d) => d is! Map
+      ? null
+      : OrderGift(
+          wrap: d['wrap'] == true,
+          message: d['message'] as String? ?? '',
+          recipientName: d['recipientName'] as String? ?? '',
+          recipientPhone: d['recipientPhone'] as String? ?? '',
+        );
+
+  Map<String, dynamic> toMap() => {
+        'wrap': wrap,
+        'message': message,
+        'recipientName': recipientName,
+        'recipientPhone': recipientPhone,
+      };
+}
+
 /// مرحلة من مراحل الطلب ووقتها (للمتابعة).
 class StatusEvent {
   final OrderStatus status;
@@ -158,6 +184,13 @@ class StoreOrder {
   final String deliveryZone; // اسم المحافظة/القضاء
   final bool freeDelivery; // الكوبون "توصيل مجاني"
 
+  final String deliveryDate; // 2026-12-24، فارغ بالطلبات القديمة
+  final OrderGift? gift;
+  final int giftFee;
+  final List<String> reviewed; // المنتجات اللي قيّمها الزبون
+  final String trackingKey; // للزائر بس: مفتاح متابعة الطلب
+  final bool holdsStock; // حاجز كمية من المخزون (ترجع إذا انلغى)
+
   const StoreOrder({
     this.id = '',
     required this.customer,
@@ -180,9 +213,21 @@ class StoreOrder {
     this.deliveryFee = 0,
     this.deliveryZone = '',
     this.freeDelivery = false,
+    this.deliveryDate = '',
+    this.gift,
+    this.giftFee = 0,
+    this.reviewed = const [],
+    this.trackingKey = '',
+    this.holdsStock = false,
   }) : subtotal = subtotal ?? total;
 
   int get discount => couponAmount + pointsDiscount;
+
+  /// "الخميس 24/12"، أو اسم اليوم بس للطلبات القديمة.
+  String get deliveryLabel {
+    final date = DateTime.tryParse(deliveryDate);
+    return date == null ? deliveryDay : '$deliveryDay ${date.day}/${date.month}';
+  }
 
   /// وقت وصول الطلب لكل مرحلة (آخر مرة).
   DateTime? reachedAt(OrderStatus status) =>
@@ -238,5 +283,11 @@ class StoreOrder {
         deliveryFee: deliveryFee,
         deliveryZone: deliveryZone,
         freeDelivery: freeDelivery,
+        deliveryDate: deliveryDate,
+        gift: gift,
+        giftFee: giftFee,
+        reviewed: reviewed,
+        trackingKey: trackingKey,
+        holdsStock: holdsStock,
       );
 }

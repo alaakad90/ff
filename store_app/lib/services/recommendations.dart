@@ -52,7 +52,7 @@ List<RecommendationGroup> recommend({
 }) {
   if (basis.isEmpty) return const [];
   final skip = {...exclude, ...basis.map((p) => p.id)};
-  final available = catalog.where((p) => p.available && !skip.contains(p.id)).toList();
+  final available = catalog.where((p) => p.available && !p.soldOut && !skip.contains(p.id)).toList();
   final groups = <RecommendationGroup>[];
   final shown = <String>{};
 

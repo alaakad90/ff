@@ -98,7 +98,7 @@ class CartScreen extends StatelessWidget {
                         Text('${item.quantity}', style: theme.textTheme.titleMedium),
                         IconButton(
                           tooltip: 'زيد',
-                          onPressed: () => cart.increment(item),
+                          onPressed: cart.canAdd(item.product) ? () => cart.increment(item) : null,
                           icon: const Icon(Icons.add_circle_outline),
                         ),
                       ],

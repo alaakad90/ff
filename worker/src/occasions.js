@@ -2,15 +2,18 @@
 // يشتغل من جدول Cloudflare (crons بـ wrangler.toml)، وكل مناسبة تتذكر مرة بالسنة.
 
 import { sendPush } from './push.js';
-import { addDays, baghdadToday, daysBetween, parseDate } from './schedule.js';
+import { addDays, baghdadToday, daysBetween } from './schedule.js';
 
 // الخطة المجانية تسمح بـ 50 اتصال لكل تشغيل؛ كل مناسبة تحتاج اتصالين. الباقي بالساعة الجاية.
 const BATCH = 20;
 
-/** تذكير السنة الجاية بعد [remindOn]. */
-export function nextRemindOn({ remindOn, daysBefore, month, day }) {
-  const year = parseDate(addDays(remindOn, daysBefore)).getUTCFullYear() + 1;
-  return addDays(new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10), -daysBefore);
+const dateOf = (year, month, day) => new Date(Date.UTC(year, month - 1, day)).toISOString().slice(0, 10);
+
+/** موعد المناسبة الجاي: اليوم أو بعده. */
+export function nextOccurrence(month, day, today) {
+  const year = Number(today.slice(0, 4));
+  const date = dateOf(year, month, day);
+  return date >= today ? date : dateOf(year + 1, month, day);
 }
 
 export function occasionMessage(title, daysLeft) {
@@ -24,15 +27,15 @@ export async function remindOccasions(ctx) {
   let sent = 0;
   for (const { path, data } of due) {
     try {
-      const occasion = {
-        remindOn: data.remindOn, daysBefore: Number(data.daysBefore) || 0, month: Number(data.month), day: Number(data.day),
-      };
-      const daysLeft = daysBetween(today, addDays(occasion.remindOn, occasion.daysBefore));
-      let next = nextRemindOn(occasion);
-      while (next <= today) next = nextRemindOn({ ...occasion, remindOn: next });
+      const [month, day, daysBefore] = [Number(data.month), Number(data.day), Number(data.daysBefore) || 0];
+      const date = nextOccurrence(month, day, today);
+      const daysLeft = daysBetween(today, date);
+      // إذا المناسبة فاتت (الجدول توقف فترة)، ما نذكر هسه ونرجع لموعدها الجاي.
+      const missed = daysLeft > daysBefore;
+      const next = addDays(missed ? date : dateOf(Number(date.slice(0, 4)) + 1, month, day), -daysBefore);
       // نحدد السنة الجاية قبل الإرسال: إذا صار خطأ، الزبون ما يوصله نفس الإشعار كل ساعة.
       await ctx.db.apply('update', path, { remindOn: next });
-      if (daysLeft < 0 || !data.pushToken) continue;
+      if (missed || !data.pushToken) continue;
       const result = await sendPush({
         projectId: ctx.projectId, token: ctx.token, deviceToken: data.pushToken,
         ...occasionMessage(data.title, daysLeft), fetchImpl: ctx.fetchImpl,

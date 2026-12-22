@@ -6,7 +6,9 @@ import '../../models/product.dart';
 import '../../services/reorder.dart';
 import '../../services/store_repository.dart';
 import '../../state/cart.dart';
+import '../../services/store_api.dart';
 import '../../widgets/product_grid.dart';
+import '../../widgets/reviews.dart';
 import '../checkout_screen.dart';
 import '../shell.dart';
 import 'my_orders_screen.dart';
@@ -53,7 +55,11 @@ class OrderDetailsScreen extends StatelessWidget {
                   OrderAmounts(order: order),
                   if (order.deliveryDay.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    Text('${order.pickupMethod.label} • ${order.deliveryDay}'),
+                    Text('${order.pickupMethod.label} • ${order.deliveryLabel}'),
+                  ],
+                  if (order.gift case final gift?) ...[
+                    const SizedBox(height: 8),
+                    GiftDetails(gift: gift),
                   ],
                   if (order.pointsEarned > 0) ...[
                     const SizedBox(height: 8),
@@ -63,6 +69,11 @@ class OrderDetailsScreen extends StatelessWidget {
               ),
             ),
           ),
+          // التقييم لطلبات السيرفر المستلمة بس (هو اللي يتأكد).
+          if (order.status == OrderStatus.done && order.pricedByServer && context.read<StoreApi>().enabled) ...[
+            const SizedBox(height: 12),
+            ReviewOrderItems(order: order),
+          ],
           if (order.items.any((i) => i.productId.isNotEmpty)) ...[
             const SizedBox(height: 16),
             ReorderButton(order: order),
@@ -71,6 +82,21 @@ class OrderDetailsScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+/// تفاصيل الهدية: للزبون بالمتابعة، وللمدير ببطاقة الطلب.
+class GiftDetails extends StatelessWidget {
+  final OrderGift gift;
+
+  const GiftDetails({super.key, required this.gift});
+
+  @override
+  Widget build(BuildContext context) => SelectableText([
+        '🎁 هدية${gift.wrap ? ' ويا تغليف' : ''}',
+        if (gift.recipientName.isNotEmpty) 'المستلم: ${gift.recipientName}',
+        if (gift.recipientPhone.isNotEmpty) 'هاتف المستلم: ${gift.recipientPhone}',
+        if (gift.message.isNotEmpty) 'رسالة الكارت: ${gift.message}',
+      ].join('\n'));
 }
 
 /// المبالغ: قبل الخصم، الكوبون، النقاط، والمجموع.
@@ -88,7 +114,7 @@ class OrderAmounts extends StatelessWidget {
         );
     final hasDelivery = order.deliveryZone.isNotEmpty || order.deliveryFee > 0;
     return Column(children: [
-      if (order.discount > 0 || hasDelivery) ...[
+      if (order.discount > 0 || hasDelivery || order.giftFee > 0) ...[
         row('المنتجات', formatPrice(order.subtotal)),
         if (order.couponAmount > 0 && !order.freeDelivery)
           row(order.couponCode.isEmpty ? 'خصم' : 'كوبون ${order.couponCode}', '- ${formatPrice(order.couponAmount)}'),
@@ -98,6 +124,7 @@ class OrderAmounts extends StatelessWidget {
             order.deliveryZone.isEmpty ? 'التوصيل' : 'التوصيل (${order.deliveryZone})',
             order.freeDelivery ? 'مجاني (كوبون ${order.couponCode})' : formatPrice(order.deliveryFee),
           ),
+        if (order.giftFee > 0) row('تغليف الهدية', formatPrice(order.giftFee)),
       ],
       row(
         'المجموع',

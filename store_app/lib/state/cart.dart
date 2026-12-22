@@ -41,6 +41,9 @@ class Cart extends ChangeNotifier {
   int quantityOf(Product product) =>
       _items.values.where((item) => item.product.id == product.id).fold(0, (sum, item) => sum + item.quantity);
 
+  /// بعد بالمخزن كمية فوق اللي بالسلة. (السيرفر يتأكد مرة ثانية وقت الطلب.)
+  bool canAdd(Product product, [int quantity = 1]) => quantityOf(product) + quantity <= product.maxQuantity;
+
   void add(Product product,
       [int quantity = 1,
       String note = '',
@@ -62,6 +65,7 @@ class Cart extends ChangeNotifier {
   void increment(CartItem item) {
     final existing = _items[item.key];
     if (existing == null) return;
+    if (!canAdd(existing.product)) return;
     existing.quantity++;
     notifyListeners();
   }

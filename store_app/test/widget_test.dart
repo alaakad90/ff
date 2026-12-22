@@ -361,7 +361,8 @@ void main() {
     await tester.pumpWidget(app(repo));
     await tester.pumpAndSettle();
     await tapTab(tester, 'الحساب');
-    await tester.ensureVisible(find.text('عن المتجر'));
+    await tester.scrollUntilVisible(find.text('عن المتجر'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('عن المتجر'));
     await tester.pumpAndSettle();
     expect(find.text('تابعنا على فيسبوك'), findsOneWidget);
@@ -463,7 +464,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(auth.current.uid, 'a1');
 
-    await tester.ensureVisible(find.text('حذف الحساب'));
+    await tester.scrollUntilVisible(find.text('حذف الحساب'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('حذف الحساب'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsNothing); // داخل بآبل، فما يحتاج باسورد
@@ -482,7 +484,8 @@ void main() {
     await auth.signIn('a@b.com', 'secret');
     await tapTab(tester, 'الحساب');
 
-    await tester.ensureVisible(find.text('حذف الحساب'));
+    await tester.scrollUntilVisible(find.text('حذف الحساب'), 200, scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     await tester.tap(find.text('حذف الحساب'));
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, 'اكتب الباسورد حتى نتأكد'), 'wrong');

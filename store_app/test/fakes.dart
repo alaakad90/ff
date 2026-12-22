@@ -7,6 +7,7 @@ import 'package:lacasa_store/data/catalog.dart';
 import 'package:lacasa_store/main.dart';
 import 'package:lacasa_store/models/order.dart';
 import 'package:lacasa_store/models/product.dart';
+import 'package:lacasa_store/models/shop_options.dart';
 import 'package:lacasa_store/services/auth_service.dart';
 import 'package:lacasa_store/services/device_history.dart';
 import 'package:lacasa_store/services/media_uploader.dart';
@@ -275,7 +276,8 @@ class FakeStoreApi implements StoreApi {
     final pointsAmount = points * s.pointValue;
     final productsTotal = afterCoupon - pointsAmount;
     final deliveryCharged = freeDelivery ? 0 : deliveryFee;
-    final total = productsTotal + deliveryCharged;
+    final giftFee = request.gift?.wrap == true ? repo.giftSettings.wrapPrice : 0;
+    final total = productsTotal + deliveryCharged + giftFee;
     return OrderQuote(
       items: items,
       unavailable: unavailable,
@@ -292,6 +294,7 @@ class FakeStoreApi implements StoreApi {
       deliveryFee: deliveryFee,
       deliveryCharged: deliveryCharged,
       freeDelivery: freeDelivery,
+      giftFee: giftFee,
     );
   }
 
@@ -332,6 +335,9 @@ class FakeStoreApi implements StoreApi {
       deliveryZone: repo.deliveryZones.where((z) => z.id == request.zoneId).firstOrNull?.name ?? '',
       freeDelivery: quote.freeDelivery,
       deliveryDay: request.deliveryDay,
+      deliveryDate: request.deliveryDate,
+      gift: request.gift,
+      giftFee: quote.giftFee,
       pickupMethod: request.pickupMethod,
       userId: uid,
       createdAt: DateTime.now(),
@@ -365,6 +371,21 @@ class FakeStoreApi implements StoreApi {
   Future<void> setOrderStatus(String orderId, OrderStatus status) async {
     statusChanges.add((orderId, status));
     await repo.setOrderStatus(orderId, status);
+  }
+
+  final sentReviews = <(StoreOrder, Review)>[];
+
+  @override
+  Future<void> submitReview(StoreOrder order, Review review) async => sentReviews.add((order, review));
+
+  @override
+  Future<void> moderateReview(String id, {required bool approve}) async {
+    final r = repo.reviews.remove(id)!;
+    if (approve) {
+      repo.reviews[id] = Review(
+          id: id, productId: r.productId, productName: r.productName, name: r.name, stars: r.stars, text: r.text, approved: true);
+    }
+    await repo.saveGiftSettings(repo.giftSettings); // يحدّث الشاشات
   }
 }
 

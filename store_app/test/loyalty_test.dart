@@ -279,7 +279,7 @@ void main() {
       );
       await scrollTo(tester, find.text('استعمل نقاطك (عندك 300)'));
       expect(find.text('استعمل نقاطك (عندك 300)'), findsOneWidget);
-      await tester.tap(find.byType(Switch));
+      await tester.tap(find.text('استعمل نقاطك (عندك 300)'));
       await tester.pumpAndSettle();
       expect(find.text('300 نقطة = خصم 15,000 د.ع'), findsOneWidget);
       await scrollTo(tester, find.text('35,000 د.ع'));
