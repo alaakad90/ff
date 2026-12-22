@@ -1,9 +1,13 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../models/content.dart';
 import '../../models/product.dart';
 import '../../services/media_uploader.dart';
+import '../../services/similar_products.dart';
 import '../../services/store_repository.dart';
 import '../../widgets/media_url_field.dart';
 import '../../widgets/price_tag.dart';
@@ -35,10 +39,26 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   late final _options = [for (final o in widget.product?.options ?? const <ProductOption>[]) OptionDraft.from(o)];
   bool _saving = false;
 
+  // للمنتج الجديد: كل المنتجات (حتى المخفية)، حتى نقترح منتج مشابه تنسخ تفاصيله.
+  List<Product> _catalog = const [];
+  StreamSubscription<List<Product>>? _catalogSub;
+  Product? _copied; // آخر منتج انسخت تفاصيله
+
   bool get _isNew => widget.product == null;
 
   @override
+  void initState() {
+    super.initState();
+    if (!_isNew) return;
+    _catalogSub = context.read<StoreRepository>().watchProducts(includeHidden: true).listen(
+          (products) => setState(() => _catalog = products),
+          onError: (_) {}, // الاقتراحات إضافة بس: بدونها الصفحة تشتغل عادي
+        );
+  }
+
+  @override
   void dispose() {
+    _catalogSub?.cancel();
     _name.dispose();
     _description.dispose();
     _price.dispose();
@@ -70,6 +90,43 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
         available: _available,
         options: [for (final o in _options) o.toOption()],
       );
+  }
+
+  static String _optionsKey(List<ProductOption> options) => jsonEncode([for (final o in options) o.toMap()]);
+
+  /// ينسخ تفاصيل منتج مشابه: السعر والقسم والوصف والخيارات. الاسم والصورة يبقون للمنتج الجديد.
+  /// اللي كتبه المدير بإيده ما ينمسح: نعبي الفارغ، أو اللي جاي من نسخة قبلها وما تغير.
+  void _copyFrom(Product source) {
+    final last = _copied;
+    void fill(TextEditingController field, String value, String? lastValue) {
+      if (field.text.trim().isEmpty || field.text == lastValue) field.text = value;
+    }
+
+    final keptOptions = _options.isNotEmpty &&
+        (_options.any((o) => o.newChoice.text.trim().isNotEmpty) ||
+            last == null ||
+            _optionsKey(_draft.options) != _optionsKey(last.options));
+    setState(() {
+      fill(_price, source.price.toString(), last?.price.toString());
+      fill(_description, source.description, last?.description);
+      if (_categoryId.isEmpty || _categoryId == last?.categoryId) _categoryId = source.categoryId;
+      if (!keptOptions) {
+        for (final o in _options) {
+          o.dispose();
+        }
+        _options
+          ..clear()
+          ..addAll(source.options.map(OptionDraft.from));
+      }
+      _copied = source;
+    });
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(keptOptions
+            ? 'انسخت تفاصيل "${source.name}"، وبقت الخيارات اللي كتبتها إنت'
+            : 'انسخت تفاصيل "${source.name}". راجعها وغيّر اللي تريده'),
+      ));
   }
 
   Future<void> _run(Future<void> Function() action, String error) async {
@@ -116,6 +173,9 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
   @override
   Widget build(BuildContext context) {
     final categories = context.watch<List<Category>>();
+    final similar = _isNew
+        ? similarProducts(name: _name.text, categoryId: _categoryId, catalog: _catalog)
+        : const <Product>[];
     return Scaffold(
       appBar: AppBar(
         title: Text(_isNew ? 'منتج جديد' : 'تعديل المنتج'),
@@ -145,8 +205,10 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             TextFormField(
               controller: _name,
               decoration: const InputDecoration(labelText: 'اسم المنتج'),
+              onChanged: (_) => setState(() {}), // الاقتراحات تتحدث ويا الكتابة
               validator: (v) => (v == null || v.trim().isEmpty) ? 'اكتب الاسم' : null,
             ),
+            if (similar.isNotEmpty) _SimilarProducts(products: similar, copiedId: _copied?.id, onCopy: _copyFrom),
             const SizedBox(height: 12),
             TextFormField(
               controller: _price,
@@ -188,6 +250,7 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
               ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
+              key: ValueKey('category-${_copied?.id}'), // حتى يبين القسم المنسوخ
               initialValue: categories.any((c) => c.id == _categoryId) ? _categoryId : null,
               decoration: InputDecoration(
                 labelText: 'القسم',
@@ -233,6 +296,50 @@ class _ProductEditScreenState extends State<ProductEditScreen> {
             child: const Text('حفظ'),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// منتجات مشابهة للاسم اللي ينكتب: ضغطة وحدة تنسخ تفاصيلها للمنتج الجديد.
+class _SimilarProducts extends StatelessWidget {
+  final List<Product> products;
+  final String? copiedId;
+  final ValueChanged<Product> onCopy;
+
+  const _SimilarProducts({required this.products, required this.copiedId, required this.onCopy});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            child: Text('منتجات مشابهة: اضغط حتى تنسخ التفاصيل', style: theme.textTheme.titleSmall),
+          ),
+          for (final product in products)
+            ListTile(
+              onTap: () => onCopy(product),
+              leading: SizedBox.square(
+                dimension: 44,
+                child: ProductImage(product: product, iconSize: 22, borderRadius: BorderRadius.circular(8)),
+              ),
+              title: Text(product.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              subtitle: Text(
+                [
+                  formatPrice(product.price),
+                  for (final o in product.options) '${o.name} (${o.choices.length})',
+                ].join(' • '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              trailing: Icon(product.id == copiedId ? Icons.check : Icons.copy_outlined),
+            ),
+        ],
       ),
     );
   }
