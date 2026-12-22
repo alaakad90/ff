@@ -21,6 +21,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.8'
           cache: true
       - run: flutter pub get
       - run: flutter analyze
@@ -90,6 +91,7 @@ jobs:
         if: steps.check.outputs.ready == 'true'
         with:
           channel: stable
+          flutter-version: '3.47.8'
           cache: true
       - name: Build the web store
         if: steps.check.outputs.ready == 'true'
@@ -142,6 +144,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.8'
           cache: true
       - run: flutter pub get
       # تنزيل الـ NDK من Google يفشل أحياناً، فنستخدم أحدث نسخة منصبة على السيرفر.
@@ -200,6 +203,7 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          flutter-version: '3.47.8'
           cache: true
       - run: flutter pub get
       - name: Find server URL
@@ -264,6 +268,7 @@ jobs:
         if: steps.apple.outputs.ready == 'true'
         with:
           channel: stable
+          flutter-version: '3.47.8'
           cache: true
       - name: Find server URL
         if: steps.apple.outputs.ready == 'true'
