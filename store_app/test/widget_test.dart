@@ -19,6 +19,7 @@ import 'package:lacasa_store/services/instagram.dart';
 import 'package:lacasa_store/services/media_uploader.dart';
 import 'package:lacasa_store/services/note_attachments.dart';
 import 'package:lacasa_store/services/order_service.dart';
+import 'package:lacasa_store/services/similar_products.dart';
 import 'package:lacasa_store/services/store_repository.dart';
 import 'package:lacasa_store/services/visit_tracker.dart';
 import 'package:lacasa_store/state/cart.dart';
@@ -685,6 +686,95 @@ void main() {
     expect(ordered.options, {'اللون': 'أسود', 'نوع الخط': 'كوفي'});
     expect(ordered.price, 18000);
     expect(repo.orders.single.total, 18000);
+  });
+
+  test('similar products: closest name first, then the same category', () {
+    const clock = Product(id: 'c1', name: 'ساعة خشب دائرية', price: 1, categoryId: 'decor');
+    const bigClock = Product(id: 'c2', name: 'الساعة الكبيرة', price: 1, categoryId: 'gifts');
+    const board = Product(id: 'b', name: 'بورد زواج', price: 1, categoryId: 'gifts');
+    const catalog = [board, bigClock, clock];
+    List<String> ids(String name, [String categoryId = '']) =>
+        [for (final p in similarProducts(name: name, categoryId: categoryId, catalog: catalog)) p.id];
+
+    expect(ids('ساعه خشب مربعة'), ['c1', 'c2'], reason: 'two shared words beat one');
+    expect(ids('ساعة', 'decor'), ['c1', 'c2']);
+    expect(ids('ساعة', 'gifts'), ['c2', 'c1']);
+    expect(ids('ساع'), hasLength(2), reason: 'while still typing');
+    expect(ids(''), isEmpty);
+    expect(ids('كوب'), isEmpty);
+    expect(ids('كوب', 'gifts'), ['b', 'c2'], reason: 'no similar name: offer the category');
+  });
+
+  testWidgets('admin copies the details of a similar product into a new one', (tester) async {
+    usePhoneSize(tester);
+    const red = Product(
+      id: 'p1',
+      name: 'ساعة خشب دائرية',
+      description: 'خشب زان طبيعي',
+      price: 30000,
+      oldPrice: 40000,
+      categoryId: 'gifts',
+      imageUrl: 'https://example.com/a.jpg',
+      options: [
+        ProductOption(name: 'اللون', choices: ['بني', 'أسود'], extras: {'أسود': 2000}),
+      ],
+    );
+    const other = Product(id: 'p2', name: 'ساعة خشب مربعة', description: 'خشب جوز', price: 45000, categoryId: 'gifts');
+    final repo = InMemoryStoreRepository(categories: sampleCategories, products: [red, other]);
+    final auth = FakeAuthService(adminEmails: {'owner@example.com'});
+    await tester.pumpWidget(app(repo, auth: auth));
+    await tester.pumpAndSettle();
+    await tapTab(tester, 'الحساب');
+    await tester.enterText(find.byType(TextFormField).at(0), 'owner@example.com');
+    await tester.enterText(find.byType(TextFormField).at(1), 'secret');
+    await tester.tap(find.widgetWithText(FilledButton, 'دخول'));
+    await tester.pumpAndSettle();
+    await tapAdminTab(tester, 'المنتجات');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('منتج جديد'));
+    await tester.pumpAndSettle();
+    expect(find.text('منتجات مشابهة: اضغط حتى تنسخ التفاصيل'), findsNothing);
+
+    final form = find.byType(Form);
+    Future<void> show(Finder f, double delta) async {
+      await tester.scrollUntilVisible(f, delta,
+          scrollable: find.descendant(of: form, matching: find.byType(Scrollable)).first);
+      await tester.pumpAndSettle();
+    }
+
+    Finder suggestion(String name) => find.descendant(of: form, matching: find.widgetWithText(ListTile, name));
+
+    final name = find.widgetWithText(TextFormField, 'اسم المنتج');
+    await tester.enterText(name, 'ساعة خشب مثلثة');
+    await tester.pumpAndSettle();
+
+    // نسخة أولى، وبعدها المدير يغير رأيه: التفاصيل المنسوخة تتبدل.
+    await tester.tap(suggestion('ساعة خشب مربعة'));
+    await tester.pumpAndSettle();
+    await show(find.text('خشب جوز'), 200);
+    await show(name, -200);
+    await tester.tap(suggestion('ساعة خشب دائرية'));
+    await tester.pumpAndSettle();
+
+    // اللي ينكتب بالإيد ما ينمسح بنسخة ثانية.
+    await show(find.widgetWithText(TextFormField, 'السعر'), 200);
+    await tester.enterText(find.widgetWithText(TextFormField, 'السعر'), '33000');
+    await show(name, -200);
+    await tester.tap(suggestion('ساعة خشب دائرية'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('حفظ'));
+    await tester.pumpAndSettle();
+
+    final products = await repo.watchProducts().first;
+    expect(products, hasLength(3), reason: 'the source product stays');
+    final saved = products.firstWhere((p) => p.name == 'ساعة خشب مثلثة');
+    expect(saved.description, 'خشب زان طبيعي');
+    expect(saved.price, 33000);
+    expect(saved.oldPrice, 0, reason: 'a sale belongs to the old product');
+    expect(saved.categoryId, 'gifts');
+    expect(saved.imageUrl, isEmpty);
+    expect(saved.options.single.toMap(), red.options.single.toMap());
+    expect(products.firstWhere((p) => p.id == 'p1').toMap(), red.toMap());
   });
 
   testWidgets('admin uploads a product photo from the phone', (tester) async {
